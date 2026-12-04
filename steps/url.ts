@@ -1,13 +1,5 @@
 import { z, defineStep } from "strut";
-import { changeHold, must, pod, type Ctx } from "./_pods.js";
-
-interface Link {
-  url: string;
-  name: string;
-  expires: number;
-}
-
-const links = (p: string) => `/pods/${encodeURIComponent(p)}/links`;
+import { changeHold, link, pod, type Ctx } from "./_pods.js";
 
 /** A frontend's name: a word, never the hold's own kind. */
 const NAME = /^[a-z][a-z0-9-]{0,31}$/;
@@ -44,16 +36,16 @@ export default defineStep({
     const h = await pod(c);
     const path = landing(cfg.path);
     const at = path ? { path } : {};
-    const link = await must<Link>(c, "a link to the pod", "POST", links(h.pod), { port: cfg.port, ...at });
+    const short = await link(c, h.pod, { port: cfg.port, ...at });
     // The hold carries a link that lasts, for the person's button and the
     // job's checks, which open {{ urls.pod }}/<path> in a new browser at
     // any time: so the main one stays at the app's root, and a named one,
     // the person's way into another app, lands where this call says.
-    const lasting = await must<Link>(c, "a link for the job", "POST", links(h.pod), { port: cfg.port, minutes: 720, ...(cfg.name ? at : {}) });
+    const lasting = await link(c, h.pod, { port: cfg.port, minutes: 720, ...(cfg.name ? at : {}) });
     // The hold as it is now: another call may have added a link meanwhile.
     await changeHold(c, h.pod, (now) => (cfg.name ? { ...now, links: { ...now.links, [cfg.name!]: lasting.url } } : { ...now, url: lasting.url }));
     // The link only: the port's bare name needs a cookie a new browser
     // doesn't have, and an agent handed both opened the name (2026-11-19).
-    return { url: link.url, expires: link.expires };
+    return { url: short.url, expires: short.expires };
   },
 });

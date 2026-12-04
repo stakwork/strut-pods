@@ -1,8 +1,8 @@
 package: stadeum/pods
-version: 0.15.0
+version: 0.16.0
 description: A cloud machine for each coding job, with your repos cloned and your app running, so agents can run and test it.
 job:
-  tools: [claim, bash, edit, git, url, bake, release]
+  tools: [claim, bash, edit, git, url, journeys, bake, release]
 requires:
   secrets: [PODS_URL, PODS_TOKEN]
   # `claim` and `git` read the run's token for a repository's host

@@ -1,0 +1,13 @@
+description: >-
+  Play a workspace's journeys on a fresh pod: from its newest image, each
+  repository at its default branch's head, `pod up` and `pod check`, then
+  strut's report (journeys-report/index.html), and the pod released whatever
+  happened. Run with no job, as an automation a person sets up runs it, it
+  starts a Journey Tests job that runs it, and answers { job, runId }.
+input:
+  workspace: { type: string, description: "the workspace, by its name: stadeum" }
+  journeys: { type: json, required: false, description: "only these journeys, by file name; all of them when left out" }
+  mode: { type: string, required: false, description: "full (default): judge steps ask a model; free: they are not judged" }
+steps:
+  - id: journeys
+    type: run-journeys

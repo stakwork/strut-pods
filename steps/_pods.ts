@@ -242,6 +242,23 @@ export function inPod(path: string): string {
 export const filesPath = (p: string, path: string) =>
   podd(p, `/files${inPod(path).split("/").map(encodeURIComponent).join("/")}`);
 
+/** A signed link to one of the pod's ports, as the service makes it. */
+export interface Link {
+  url: string;
+  name: string;
+  expires: number;
+}
+
+/**
+ * A link to the pod's `port`: opened within its `minutes` (10 by default),
+ * it lets that browser into all of the pod's ports for 12 hours, landing on
+ * `path`. It changes no hold, so it sets no button on the job's card: what
+ * `url` makes for the person, and the journeys' browser sessions use, a
+ * fresh one each.
+ */
+export const link = (ctx: Ctx, p: string, o: { port: number; path?: string; minutes?: number }) =>
+  must<Link>(ctx, "a link to the pod", "POST", `/pods/${encodeURIComponent(p)}/links`, o);
+
 export interface Ran {
   output: string;
   exit_code: number | null;
@@ -526,6 +543,8 @@ export async function openPull(
 export interface Repository {
   url: string;
   name: string;
+  /** Its default branch, when stadeum/code has read it. */
+  branch?: string;
 }
 
 /** A workspace the box keeps: its node, and its repositories by name. */
@@ -592,7 +611,7 @@ export async function workspaceOf(ctx: Ctx, workspace: string): Promise<Space | 
   const repos = await graph<{ nodes: Found[] }>(ctx, "find", { node_type: "Repository", where: { ref_id: { in: ids } }, limit: 500 });
   if (typeof repos === "string") throw new Error(`reading the workspace ${workspace}'s repositories: ${repos}`);
   const repositories = (repos?.nodes ?? [])
-    .map((n) => ({ url: text(n.properties["url"]), name: text(n.properties["name"]) }))
+    .map((n) => ({ url: text(n.properties["url"]), name: text(n.properties["name"]), ...(text(n.properties["branch"]) ? { branch: text(n.properties["branch"]) } : {}) }))
     .filter((r) => r.url)
     .sort((a, b) => a.name.localeCompare(b.name) || a.url.localeCompare(b.url));
   return { ref_id: space.ref_id, repositories };
@@ -659,27 +678,39 @@ const PIECE = 1_000_000;
 
 /**
  * Writes `files` to the pod's `/workspaces/.pod`, unless it has one: a pod
- * claimed again keeps what the agent changed. In a folder beside it first,
- * moved into place once whole. Base64 through bash, so a binary file
- * comes through as it is. `kept` when the pod had one.
+ * claimed again keeps what the agent changed. `kept` when the pod had one.
  */
 export async function writeStack(ctx: Ctx, p: string, files: Record<string, Buffer>): Promise<"written" | "kept"> {
+  return writeFolder(ctx, p, ".pod", files, { keep: true });
+}
+
+/**
+ * Writes `files` as the pod's folder `dir` (under /workspaces), in place of
+ * what it holds, or with `keep` only when it holds nothing yet. In a folder
+ * beside it first, moved into place once whole. Base64 through bash, so a
+ * binary file comes through as it is. No files: the folder goes.
+ */
+export async function writeFolder(ctx: Ctx, p: string, dir: string, files: Record<string, Buffer>, o: { keep?: boolean } = {}): Promise<"written" | "kept"> {
   const must = async (cmd: string) => {
     const r = await run(ctx, p, cmd);
     if (r.exit_code !== 0) throw new Error(r.output.trim().split("\n").slice(-3).join(" ").slice(0, 500) || `bash failed (${r.exit_code ?? "killed"})`);
     return r.output.trim();
   };
-  if ((await must("if test -e .pod; then echo kept; else rm -rf .pod.new && mkdir .pod.new && echo new; fi")) === "kept") return "kept";
+  const at = quote(dir);
+  const next = `${dir}.new`;
+  const keep = o.keep ? `if test -e ${at}; then echo kept; exit 0; fi; ` : "";
+  if (!Object.keys(files).length) return (await must(`${keep}rm -rf ${at} && echo gone`)) === "kept" ? "kept" : "written";
+  if ((await must(`${keep}rm -rf ${quote(next)} && mkdir -p ${quote(next)} && echo new`)) === "kept") return "kept";
   let cmd = "";
   const send = async () => {
-    if (cmd) await must(`set -e\ntest -d .pod.new\n${cmd}`);
+    if (cmd) await must(`set -e\ntest -d ${quote(next)}\n${cmd}`);
     cmd = "";
   };
   for (const [path, bytes] of Object.entries(files).sort(([a], [b]) => a.localeCompare(b))) {
-    if (!STACK_PATH(path)) throw new Error(`${JSON.stringify(path.slice(0, 100))} can't be a path in .pod/`);
-    const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
-    const to = quote(`.pod.new/${path}`);
-    cmd += `${dir ? `mkdir -p ${quote(`.pod.new/${dir}`)}\n` : ""}: > ${to}\n`;
+    if (!STACK_PATH(path)) throw new Error(`${JSON.stringify(path.slice(0, 100))} can't be a path in /workspaces/${dir}`);
+    const sub = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+    const to = quote(`${next}/${path}`);
+    cmd += `${sub ? `mkdir -p ${quote(`${next}/${sub}`)}\n` : ""}: > ${to}\n`;
     const b64 = bytes.toString("base64");
     for (let at = 0; at < b64.length; at += PIECE) {
       const piece = `base64 -d >> ${to} <<'POD_FILE'\n${b64.slice(at, at + PIECE).replace(/(.{76})/g, "$1\n")}\nPOD_FILE\n`;
@@ -688,25 +719,30 @@ export async function writeStack(ctx: Ctx, p: string, files: Record<string, Buff
     }
   }
   await send();
-  await must("mv .pod.new .pod");
+  await must(`rm -rf ${at} && mv ${quote(next)} ${at}`);
   return "written";
 }
 
+/** The pod's `/workspaces/.pod`, each file by its path in it, or
+ *  undefined when the pod has none. */
+export const readStack = (ctx: Ctx, p: string) => readFolder(ctx, p, ".pod");
+
 /**
- * The pod's `/workspaces/.pod`, each file by its path in it, or undefined
- * when the pod has none. One command: each file's path and bytes in
- * base64, a line each, so any name and any bytes come through.
+ * The pod's folder `dir` (under /workspaces), each file by its path in it,
+ * or undefined when the pod has none. One command: each file's path and
+ * bytes in base64, a line each, so any name and any bytes come through.
  */
-export async function readStack(ctx: Ctx, p: string): Promise<Record<string, Buffer> | undefined> {
+export async function readFolder(ctx: Ctx, p: string, dir: string): Promise<Record<string, Buffer> | undefined> {
+  const at = quote(dir);
   const r = await run(
     ctx,
     p,
-    "test -d .pod || { echo none; exit 0; }; cd .pod && find . -type f -print0 | while IFS= read -r -d '' f; do " +
+    `test -d ${at} || { echo none; exit 0; }; cd ${at} && find . -type f -print0 | while IFS= read -r -d '' f; do ` +
       `printf '%s' "\${f#./}" | base64 | tr -d '\\n'; printf ' '; base64 < "$f" | tr -d '\\n'; echo; done`,
     { keepChars: 16_000_000 },
   );
-  if (r.exit_code !== 0) throw new Error(`reading ${STACK}: ${r.output.trim().slice(-500)}`);
-  if (r.cut) throw new Error(`${STACK} is too big to keep in strut`);
+  if (r.exit_code !== 0) throw new Error(`reading /workspaces/${dir}: ${r.output.trim().slice(-500)}`);
+  if (r.cut) throw new Error(`/workspaces/${dir} is too big to keep in strut`);
   if (r.output.trim() === "none") return undefined;
   const files: Record<string, Buffer> = {};
   for (const line of r.output.split("\n")) {
@@ -714,6 +750,35 @@ export async function readStack(ctx: Ctx, p: string): Promise<Record<string, Buf
     if (path) files[Buffer.from(path, "base64").toString()] = Buffer.from(bytes, "base64");
   }
   return files;
+}
+
+/** The workspace's journeys' folder in `.pod/` (the `Workspace Journeys`
+ *  page): kept with the stack, but saved on its own (`journeys { save:
+ *  true }`), never by a bake. */
+export const JOURNEYS = "journeys";
+
+/** A version of `.pod/` split in two: the stack, and its journeys, each
+ *  file by its path in `journeys/`. */
+export function splitStack(files: Record<string, Buffer>): { stack: Record<string, Buffer>; journeys: Record<string, Buffer> } {
+  const stack: Record<string, Buffer> = {};
+  const journeys: Record<string, Buffer> = {};
+  for (const [path, bytes] of Object.entries(files)) {
+    if (path.startsWith(`${JOURNEYS}/`)) journeys[path.slice(JOURNEYS.length + 1)] = bytes;
+    else stack[path] = bytes;
+  }
+  return { stack, journeys };
+}
+
+/** A stack and journeys as one version of `.pod/` again. */
+export const joinStack = (stack: Record<string, Buffer>, journeys: Record<string, Buffer>): Record<string, Buffer> => ({
+  ...stack,
+  ...Object.fromEntries(Object.entries(journeys).map(([k, v]) => [`${JOURNEYS}/${k}`, v])),
+});
+
+/** The paths that differ between two versions of a folder: added,
+ *  removed or changed. */
+export function changedPaths(a: Record<string, Buffer>, b: Record<string, Buffer>): string[] {
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => !a[k] || !b[k] || !a[k]!.equals(b[k]!)).sort();
 }
 
 /** Whether two versions of `.pod/` hold the same files, byte for byte. */
@@ -735,6 +800,9 @@ export interface StackResult {
  * so later bakes, and every bare pod, start from what was baked. Nothing is
  * kept while the image builds or after it failed, nor in a trial, which
  * leaves nothing behind. A version is made only when `.pod/` changed.
+ * Its `journeys/` stays as strut keeps it, whatever the pod has: journeys
+ * are saved on their own (`journeys { save: true }`), so an edit a pull
+ * request waits on never reaches every pod with a bake.
  * Undefined on a strut that keeps no files on a node, where `.pod/` is
  * kept as before, and for a pod that baked nothing.
  */
@@ -749,12 +817,17 @@ export async function saveStack(ctx: Ctx, h: Held, images: Image[]): Promise<Sta
   try {
     const space = await workspaceOf(ctx, h.workspace);
     if (!space) return not(`The box keeps no workspace named ${h.workspace}, so there is nowhere to keep ${STACK}.`);
-    const files = await readStack(ctx, h.pod);
-    if (!files || !Object.keys(files).length) return not(`The pod has no ${STACK}, or nothing in it: the stack is the workspace's, at ${STACK}.`);
+    const pod = splitStack((await readStack(ctx, h.pod)) ?? {});
+    if (!Object.keys(pod.stack).length) return not(`The pod has no ${STACK}, or nothing in it: the stack is the workspace's, at ${STACK}.`);
     const stored = await storedStack(ctx, space.ref_id);
-    if (stored && sameStack(stored.files, files)) return { state: "unchanged", version: stored.version, note: `${STACK} is as strut keeps it, version ${stored.version}.` };
+    const journeys = splitStack(stored?.files ?? {}).journeys;
+    const files = joinStack(pod.stack, journeys);
+    const aside = changedPaths(pod.journeys, journeys).length
+      ? ` Its ${JOURNEYS}/ is kept as strut has it: the pod's differs, and journeys are saved with \`journeys { save: true }\`, never by a bake.`
+      : "";
+    if (stored && sameStack(stored.files, files)) return { state: "unchanged", version: stored.version, note: `${STACK} is as strut keeps it, version ${stored.version}.${aside}` };
     const { version } = await nf.write(space.ref_id, files, { note: `baked into image ${mine.image} from ${h.pod}` });
-    return { state: "saved", version, note: `${STACK} is saved to strut as version ${version}, from image ${mine.image}: every bare pod of ${h.workspace} starts with it.` };
+    return { state: "saved", version, note: `${STACK} is saved to strut as version ${version}, from image ${mine.image}: every bare pod of ${h.workspace} starts with it.${aside}` };
   } catch (e) {
     return not(e instanceof Error ? e.message : String(e));
   }

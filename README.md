@@ -10,6 +10,7 @@ and a link to see it.
 | `edit { command, path, ... }` | Strut's editor (`view`, `create`, `str_replace`, `insert`) on the pod's files |
 | `git { args, repo?, pr? }` | `git <args>` in the pod, with the person's token for the remote's host for that one command. With `pr`, a push opens a pull request |
 | `url { port, path?, name? }` | A link to one of the pod's ports, `{ url, expires }`, landing on `path` (query and all). The job's hold keeps a 12-hour one at the app's root, so its checks open `{{ urls.pod }}/<path>`, and the person's job card opens it as Open pod. With `name` (another app a person opens, `admin`), the hold keeps it as `{{ urls.admin }}` instead, landing on `path` (its sign-in, or `/?key=<dev key>`), a row of its own on the card, and `urls.pod` stays put |
+| `journeys { journeys?, mode?, save?, check? }` | The workspace's journeys, `/workspaces/.pod/journeys/` as the pod has them, played by strut (`ctx.services.journeys.web`, stakwork/strut#1061) in its browser, each session through a fresh link to the pod, with the pod's shell for `check.run`, `seed.run` and `{{ env.* }}`; strut's report in the job's directory. `{ passed, failed, flaky, cost, podMinutes, report, url, results }`. `save: true` saves the journeys to strut instead, without a bake. `check: true` answers as a claim's check, the report its locator |
 | `bake { status?, page?, edits? }` | The workspace's next image, from the pod. Starting one asks strut to look every minute and give the job a turn once it's ready or failed (strut's follow-ups), so the agent ends its turn. Once this pod's image is ready, `/workspaces/.pod` saved to strut and, with `page` or `edits`, the workspace's page |
 | `release { pod? }` | Destroys the pod and revokes its model key. Strut runs it too when the job is deleted or swept. A trial's pod takes its images with it |
 
@@ -20,6 +21,11 @@ whether the work's job baked a ready image of its workspace from its pod.
 Strut hands a check the work's job and runs it before it closes a trial's
 job, so the pod and its images are still there. With no job, or a job that
 holds no pod, it fails and strut records no verdict.
+
+One workflow is run when a person asks, or by an automation they set
+up (none ships): `journeys { workspace, journeys?, mode? }` plays a
+workspace's saved journeys on a fresh pod (below), through its step
+`run-journeys`, never an agent's tool.
 
 Two workflows run on graph writes, never an agent's tools (strut.yaml's
 `on:`, strut `plans/package-seams.md` §2):
@@ -60,6 +66,41 @@ base64, so a binary one comes through as it is. Nothing is saved in a
 trial, nor where the box keeps no such workspace. On a strut without
 files on a node, neither step does anything here, and a repository's own
 `.pod/` works as before.
+
+**A workspace's journeys** (`concepts/Workspace Journeys.md`, under
+strut's `Journey Tests`) are in its `.pod/journeys/`: a YAML file a
+journey, read by strut as a web journey (its docs/apps.md, "Web
+journeys"), `personas.yaml`, `fixtures/`, and `links.json`, the port of
+each link they open (`{ "pod": 3000 }`, the main one, and others by
+name). Strut knows no pod: this package hands it the files, a fresh
+10-minute link for each browser session (one that sets no button on the
+job's card), and a shell in the pod. They are kept with the rest of
+`.pod/` on the node, but saved on their own:
+
+- `journeys { save: true }` writes a version in which only `journeys/`
+  differs from the stored one. It refuses when anything else in the pod's
+  `.pod/` differs (that is a bake's), when strut keeps no `.pod/` yet,
+  in a trial, and when a file doesn't read (strut's
+  `ctx.services.journeys.check`, and `links.json`).
+- A bake's save keeps `journeys/` as strut has it, whatever the pod has,
+  and says so when they differ.
+- A claim that launches a pod from an image writes the newest saved
+  `journeys/` over the image's copy (none, when the stored `.pod/` has
+  none); a later claim keeps the agent's edits.
+
+The saved ones describe the default branches. A Code Change job never
+saves: its journey edits go in its pull request's description, to be
+saved once it merges (the `Pod` page).
+
+The `journeys` workflow claims a fresh pod for its job from the
+workspace's newest image, puts each repository at its default branch's
+head (the `branch` stadeum/code read, else the remote's HEAD), runs
+`pod up` and `pod check`, plays, writes the report and releases the pod
+whatever happened. A pod that doesn't come up fails every journey at
+step 0 (`setup`), with `pod logs`. A job that holds a pod already is
+refused. Run with no job, as an automation runs it, it starts a
+`Journey Tests` job (strut's `job/start`) that runs it, and answers
+`{ job, runId }`.
 
 A deleted workspace keeps its `.pod/`: strut's delete is soft, and keeps
 a node's files. A workspace made again with its name is that node
@@ -169,7 +210,8 @@ curl -X POST $STRUT/packages/install -H "authorization: Bearer $KEY" -H 'content
 Its tools work once `PODS_URL` and `PODS_TOKEN` are set (stadeum's
 README, "Pods"), and a subscription waits for them. It needs a strut that
 takes `on:` in `strut.yaml` (stakwork/strut#851): an older one refuses
-it. Change it here, never
+it. `journeys` needs one with web journeys (stakwork/strut#1061): on an
+older one it says so, and the other tools work. Change it here, never
 in strut-pods: the next publish replaces what's there.
 
 ## Trying it
@@ -195,8 +237,9 @@ changed package is installed again after an uninstall.
 ## Its tests
 
 `package.test.ts` installs the package from this directory into a strut
-started in the test's process, from a checkout of stakwork/strut's main
-with its install (`STRUT_DIR`), with `stadeum/code` from its checkout
+started in the test's process, from a checkout of stakwork/strut with its
+install (`STRUT_DIR`: main, or the branch `checks.yml` names while a
+change waits on one), with `stadeum/code` from its checkout
 (`STRUT_CODE_DIR`). The pods service and two forges are stand-ins on the
 machine, so the tests reach no network and use no one's token. Where the
 strut doesn't keep files on a node itself, a stand-in with the API of
@@ -206,4 +249,15 @@ CI runs them on every PR (`.github/workflows/checks.yml`).
 
 ```bash
 STRUT_DIR=../../strut STRUT_CODE_DIR=../../strut-code npm test
+```
+
+The two tests that play journeys need a browser: a stand-in web app is
+served by a pod's port, and strut's browser plays a journey through it.
+They run with `STRUT_TEST_JOURNEYS=1` and a Chrome (`BROWSER_EXECUTABLE`,
+or `BROWSER_WS_URL` and `BROWSER_WS_PATH`), as strut's `test:journeys`
+does, and are skipped without, saying so. CI has none: run them where
+one is, e.g. after `npx playwright install chromium` in strut's checkout:
+
+```bash
+STRUT_TEST_JOURNEYS=1 BROWSER_EXECUTABLE=~/.cache/ms-playwright/chromium-<n>/chrome-linux*/chrome STRUT_DIR=../../strut STRUT_CODE_DIR=../../strut-code npm test
 ```

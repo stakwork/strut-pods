@@ -10,6 +10,7 @@ claims:
   - text: From that image, a signed-out browser gets into each app a person opens from the job's link to it (Open pod, and one for each other app), signs in as the test user and opens the pages a person would use, with no error page.
   - text: It asked the person for no secret and wrote none into a file.
   - text: The workspace's page draws each system and each connection between them, says how they fit together and how to run them, and says which repositories run in the pod and which are only source.
+  - text: The workspace has saved journeys that pass on a pod from its image, or its page says why nothing in it runs in a browser.
 ---
 A workspace with no image yet: a bare pod, its repositories cloned, and
 nothing running. Set it up until a person can use it, then bake it. What
@@ -18,10 +19,11 @@ above this one: open it first if it isn't in front of you.
 
 Done means: an image this work baked; from it, a person opens the app
 from a button on their job card, signs in as the test user and clicks
-through the pages they would use; no real secret asked for or written
-down; and the workspace's page written, saying what runs and what is
-only source. The bake saves `/workspaces/.pod` to strut, so it needs no
-pull request.
+through the pages they would use; the workspace has journeys, and they
+pass on a pod from its image; no real secret asked for or written down;
+and the workspace's page written, saying what runs and what is only
+source. The bake saves `/workspaces/.pod` to strut, so it needs no pull
+request.
 
 ## What runs
 
@@ -72,6 +74,12 @@ connection you wire is an arrow on the workspace's page.
 - Write `.pod/check.sh` from what you saw, so `pod check` proves it at
   every bake. What it leaves behind is baked: make it safe to run twice,
   and leave the app as a person would find it.
+- Write the first journeys while you click through, in
+  `.pod/journeys/` (`Workspace Journeys` says how): a few, not a suite.
+  The test user signs in, and the pages a person would use open with
+  their main text. `links.json` names each link's port. Play them with
+  `journeys` until they pass. A workspace where nothing runs in a browser
+  (a phone app alone) has none, and its page says why.
 - Bake once `pod check` passes and it looks right. A bake starts again
   on a fresh machine, from the base image and `/workspaces` alone: it
   runs `pod up` and `pod check` there and keeps what they leave.
@@ -89,6 +97,11 @@ connection you wire is an arrow on the workspace's page.
   version, so every later bare pod starts from it. `.pod/` goes in no
   repository and no pull request. A failed image's reason is the error
   the bake's own `pod up` hit: fix that in `.pod/` and bake again.
+- Once the image is ready, save the journeys: `journeys { save: true }`.
+  A bake never saves them. Last, with the page written, `release` the pod
+  and run the `stadeum/pods/journeys` workflow on the workspace: it plays
+  them on a fresh pod from the image, and they pass there before the work
+  is done. One that fails there is fixed in a pod claimed again.
 
 ## The workspace's page
 

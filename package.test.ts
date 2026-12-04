@@ -1,8 +1,8 @@
 /**
  * stadeum/pods on a strut server, the way it runs on a box: installed from
  * this directory (`file:`) into a strut started in this process from a
- * checkout of stakwork/strut's main (`STRUT_DIR`, default `../../strut`,
- * with its install), on a LadybugDB file. Its steps run as a job's run
+ * checkout of stakwork/strut (`STRUT_DIR`, default `../../strut`, with its
+ * install: main, or the branch checks.yml names), on a LadybugDB file. Its steps run as a job's run
  * does, as a person, under a job. `stadeum/code` is installed from its
  * checkout (`STRUT_CODE_DIR`, default `../../strut-code`) partway, so the
  * same strut is seen without it and with it; the workspaces are written as
@@ -38,7 +38,15 @@
  * - strut's grants (`ctx.services.llm`, stakwork/strut#785), as a host with
  *   a model gateway gives them: each a made-up key, recorded with whose it
  *   is, and every revoke. podd's `PUT /env` keeps each pod's variables in
- *   the pods service's memory.
+ *   the pods service's memory;
+ * - the pod's own `pod` command (`up`, `check`, `logs`), on the stand-in
+ *   pod's PATH: it says what it was asked and exits 0, or what a test
+ *   wrote in `<bin>/<command>.exit`;
+ * - a web app a pod's port serves, for its journeys: a link to that port
+ *   opens it, sets its cookie and lands on its path. Its journeys are played
+ *   in a real browser only with STRUT_TEST_JOURNEYS=1 (BROWSER_EXECUTABLE,
+ *   or BROWSER_WS_URL + BROWSER_WS_PATH, as strut's `test:journeys`); without
+ *   one those tests are skipped, saying so.
  *
  *   STRUT_DIR=../../strut STRUT_CODE_DIR=../../strut-code npm test
  */
@@ -169,6 +177,10 @@ interface Pods {
   env: Map<string, Record<string, string>>;
   /** What `PUT /env` answers: a test sets 404 for a podd without it. */
   envStatus: { status: number };
+  /** Ports served by a stand-in web app: a link to one opens there. */
+  apps: Map<number, string>;
+  /** On the pod's PATH, before the machine's: where `pod` is. */
+  bin: string;
   close(): Promise<void>;
 }
 
@@ -189,6 +201,11 @@ async function pods(dir: string, cainfo: string): Promise<Pods> {
   const deleted: string[] = [];
   const env = new Map<string, Record<string, string>>();
   const envStatus = { status: 200 };
+  const apps = new Map<number, string>();
+  const bin = join(dir, "bin");
+  await mkdir(bin, { recursive: true });
+  // The pod's CLI: what it was asked, and the exit code a test wrote, or 0.
+  await writeFile(join(bin, "pod"), '#!/bin/bash\necho "pod $*: stand-in"\nf="$(dirname "$0")/$1.exit"\n[ -f "$f" ] && exit "$(cat "$f")"\nexit 0\n', { mode: 0o755 });
   const runs =new Map<string, { output: string; done: boolean; code: number | null; signal: number | null; child: ChildProcess; waiters: Array<() => void> }>();
   const workspaces = (pod: string) => join(dir, pod, "workspaces");
   const body = async (req: IncomingMessage): Promise<any> => {
@@ -231,7 +248,9 @@ async function pods(dir: string, cainfo: string): Promise<Pods> {
       if (![...byJob.values()].some((x) => x.pod === link[1])) return json(res, 404, { error: "no such pod" });
       const { port, path: at, minutes } = (await body(req)) as { port: number; path?: string; minutes?: number };
       const ttl = (minutes ?? 10) * 60_000;
-      return json(res, 201, { url: `https://${link[1]}-${port}.pods.test/_pods/open/${randomBytes(4).toString("hex")}${at ?? ""}`, name: `${link[1]}-${port}.pods.test`, expires: Date.now() + ttl });
+      const app = apps.get(port);
+      const open = `/_pods/open/${randomBytes(4).toString("hex")}${at ?? ""}`;
+      return json(res, 201, { url: `${app ?? `https://${link[1]}-${port}.pods.test`}${open}`, name: `${link[1]}-${port}.pods.test`, expires: Date.now() + ttl });
     }
     const gone = /^\/pods\/([^/]+)$/.exec(path);
     if (req.method === "DELETE" && gone) {
@@ -275,7 +294,7 @@ async function pods(dir: string, cainfo: string): Promise<Pods> {
       await mkdir(home, { recursive: true });
       const child = spawn("bash", ["-c", e.cmd], {
         cwd: join(workspaces(pod), e.cwd.slice("/workspaces".length)),
-        env: { PATH: process.env["PATH"] ?? "", HOME: home, GIT_CONFIG_NOSYSTEM: "1", GIT_SSL_CAINFO: cainfo, ...(e.env ?? {}) },
+        env: { PATH: `${bin}:${process.env["PATH"] ?? ""}`, HOME: home, GIT_CONFIG_NOSYSTEM: "1", GIT_SSL_CAINFO: cainfo, ...(e.env ?? {}) },
       });
       const r = { output: "", done: false, code: null as number | null, signal: null as number | null, child, waiters: [] as Array<() => void> };
       runs.set(id, r);
@@ -310,6 +329,8 @@ async function pods(dir: string, cainfo: string): Promise<Pods> {
     deleted,
     env,
     envStatus,
+    apps,
+    bin,
     close: () => new Promise((ok) => server.close(() => ok())),
   };
 }
@@ -398,6 +419,47 @@ function nodeFilesStandIn() {
       return (kept.get(ref_id) ?? []).map((v) => ({ package: "stadeum/pods", version: v.version, paths: Object.keys(v.files) }));
     },
   };
+}
+
+// ── a pod's web app, for its journeys ────────────────────────────────────
+
+/** Why the tests that play journeys in a browser are skipped, or false. */
+const NO_BROWSER = process.env["STRUT_TEST_JOURNEYS"] === "1" ? false : "no browser here: STRUT_TEST_JOURNEYS=1 plays a workspace's journeys in one, as strut's test:journeys does";
+
+interface ShopApp {
+  url: string;
+  /** The pod whose /workspaces it keeps its cart in, as an app in a pod does. */
+  in: { pod: string };
+  close(): Promise<void>;
+}
+
+/**
+ * A pod's app: a shop. A link to it (`/_pods/open/<token><path>`) sets its
+ * cookie and lands on the path, as the pods service does; without the
+ * cookie a page is refused. "Add to cart" keeps the count in the pod's
+ * `/workspaces/cart.json`, where a journey's `check.run` reads it through
+ * the pod's shell.
+ */
+async function shopApp(workspaces: (pod: string) => string): Promise<ShopApp> {
+  const at = { pod: "" };
+  const page = `<!doctype html><html><head><title>Shop</title></head><body><h1>Shop</h1><button id="add">Add to cart</button><p id="n">0 in cart</p>
+<script>document.getElementById("add").addEventListener("click", async () => { const r = await fetch("/cart", { method: "POST" }); document.getElementById("n").textContent = (await r.json()).count + " in cart"; });</script></body></html>`;
+  const server = createHttp(async (req, res) => {
+    const path = (req.url ?? "/").split("?")[0]!;
+    const open = /^\/_pods\/open\/[0-9a-f]+(\/.*)?$/.exec(path);
+    if (open) return void res.writeHead(302, { "set-cookie": "pod=in; Path=/", location: open[1] ?? "/" }).end();
+    if (!(req.headers.cookie ?? "").includes("pod=in")) return void res.writeHead(403, { "content-type": "text/plain" }).end("open a link to the pod first");
+    const cart = join(workspaces(at.pod), "cart.json");
+    if (req.method === "POST" && path === "/cart") {
+      const count = ((await readFile(cart, "utf8").then((t) => JSON.parse(t).count as number, () => 0)) ?? 0) + 1;
+      await writeFile(cart, JSON.stringify({ count }));
+      return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ count }));
+    }
+    if (path === "/") return void res.writeHead(200, { "content-type": "text/html" }).end(page);
+    res.writeHead(404).end();
+  });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+  return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, in: at, close: () => new Promise((ok) => server.close(() => ok())) };
 }
 
 // ── the tests ─────────────────────────────────────────────────────────────
@@ -490,6 +552,10 @@ describe("stadeum/pods on strut", { timeout: 300_000 }, () => {
   let githubAsked = 0;
   /** The pod `shop` was cloned into. */
   let shopPod = "";
+  /** Strut's browser, where one plays the journeys. */
+  let browser: any;
+  /** The web app a shop pod's port 3000 serves. */
+  let shop: ShopApp;
 
   before(async () => {
     delete process.env["STRUT_API_KEY"];
@@ -520,6 +586,16 @@ describe("stadeum/pods on strut", { timeout: 300_000 }, () => {
     const { GraphWorkspaceStore } = await from<any>("graph/workspace-store.ts");
     const { kitForTests } = await from<any>("test-util/app-kit.ts");
     const graph = await openGraphBackend({ kind: "ladybug", path: join(root, "graph.lbug"), namespace: PRIVATE_NAMESPACE }, { embeddings: false });
+    // Strut's own browser, where the journeys are played in one.
+    if (!NO_BROWSER) {
+      const { BrowserService } = await from<any>("browser/service.ts");
+      browser = new BrowserService({
+        wsUrl: process.env["BROWSER_WS_URL"] || undefined,
+        wsPath: process.env["BROWSER_WS_PATH"] || undefined,
+        executablePath: process.env["BROWSER_EXECUTABLE"] || undefined,
+      });
+    }
+    shop = await shopApp(service.workspaces);
     // A strut that keeps files on a node builds them into its bag; a host's
     // own would win over them, so the stand-in comes only without them.
     const keepsFiles = (await readFile(join(STRUT, "src", "createStrut.ts"), "utf8")).includes("nodeFiles");
@@ -531,7 +607,7 @@ describe("stadeum/pods on strut", { timeout: 300_000 }, () => {
       return new Response(JSON.stringify(ok ? CAT : { message: "Bad credentials" }), { status: ok ? 200 : 401, headers: { "content-type": "application/json" } });
     });
     strut = await createStrut({
-      services: { http, llm: grants.llm, ...(keepsFiles ? {} : { nodeFiles: nodeFilesStandIn() }) },
+      services: { http, llm: grants.llm, ...(browser ? { browser } : {}), ...(keepsFiles ? {} : { nodeFiles: nodeFilesStandIn() }) },
       workspace: new GraphWorkspaceStore(graph, { materializeDir: join(root, "steps"), appsDir: join(root, "apps") }),
       dataDir: root,
       store,
@@ -607,7 +683,8 @@ describe("stadeum/pods on strut", { timeout: 300_000 }, () => {
   after(async () => {
     Object.assign(console, console0);
     await strut?.close?.().catch(() => {});
-    await Promise.all([a?.close(), b?.close(), service?.close()]);
+    await browser?.close?.().catch(() => {});
+    await Promise.all([a?.close(), b?.close(), service?.close(), shop?.close()]);
     await rm(root, { recursive: true, force: true, maxRetries: 5 });
   });
 
@@ -1149,6 +1226,209 @@ describe("stadeum/pods on strut", { timeout: 300_000 }, () => {
     } finally {
       strut.services.nodeFiles = nodeFiles;
     }
+  });
+
+  // ── the workspace's journeys ────────────────────────────────────────────
+
+  /** A journey of shop's, as a workspace keeps one in .pod/journeys/. */
+  const SEE_SHOP = "claim: A shopper sees the shop\nsteps:\n  - open: /\n  - expect: { text: [Shop] }\n";
+  const ADD = [
+    "claim: A shopper adds a book to the cart",
+    "seed: { run: rm -f cart.json }",
+    "steps:",
+    "  - open: /",
+    "  - tap: Add to cart",
+    '  - expect: { text: ["1 in cart"] }',
+    '  - check: { run: "cat cart.json", expect: { count: 1 } }',
+    "",
+  ].join("\n");
+  const JOURNEYS = { "journeys/see-shop.yaml": SEE_SHOP, "journeys/links.json": '{ "pod": 3000 }\n', "journeys/fixtures/cover.png": Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2]) };
+  const journeys = (config: Record<string, unknown>, job: string) => step("stadeum/pods/journeys", config, "ada", job);
+  const bytes = (files: Record<string, Uint8Array>) => Object.fromEntries(Object.entries(files).map(([k, v]) => [k, Buffer.from(v)]));
+  /** A job's directory, as strut's jobRoot has it. */
+  const jobDir = async (job: string) => (await from<any>("jobs.ts")).jobRoot(root, job) as string;
+  /** A run of the `journeys` workflow, as an automation (no job) or a Journey Tests job runs it. */
+  const journeysWorkflow = async (input: Record<string, unknown>, job?: string) =>
+    (await strut.run("stadeum/pods/journeys", input, { actor: "ada", principal: "ada", ...(job ? { job } : {}) })) as { status: string; output: any; error?: unknown };
+  const holdsOf = async (job: string) => (await strut.services.jobs.holds(job)) as Array<{ id: string; kind: string }>;
+  /** The pod the latest command `cmd` ran in. */
+  const podOf = (cmd: string) => service.execs.findLast((e) => e.cmd === cmd)?.pod;
+
+  it("the Workspace Journeys page is the package's, under Journey Tests where strut has that page", async () => {
+    const page = await concept("Workspace Journeys");
+    assert.ok(page, "the package's Workspace Journeys page");
+    assert.match(String(page.properties["docs"]), /stadeum\/pods\/journeys/);
+    assert.deepEqual(await parentsOf(page.ref_id), (await concept("Journey Tests")) ? ["Journey Tests"] : []);
+  });
+
+  it("journeys { save: true } saves .pod/journeys alone, without a bake: refused when the rest of .pod/ changed, or a file doesn't read", async () => {
+    const before = await kept(shopNode);
+    await writeInPod(shopPod, JOURNEYS);
+    // The stack changed too: that's a bake's.
+    await writeInPod(shopPod, { "compose.yml": "services: {}\n" });
+    let run = await journeys({ save: true }, "job-shop");
+    assert.equal(run.status, "error");
+    assert.match(JSON.stringify(run.error), /only \/workspaces\/\.pod\/journeys is saved this way, and the rest of \/workspaces\/\.pod differs from version \d+ too \(compose\.yml\): bake to save the stack/);
+    await writeInPod(shopPod, { "compose.yml": STACK["compose.yml"] });
+
+    // A journey that doesn't read, and no links.json: nothing saved.
+    const dir = join(service.workspaces(shopPod), ".pod", "journeys");
+    await writeInPod(shopPod, { "journeys/broken.yaml": "claim: x\nsteps:\n  - teleport: /\n" });
+    await rm(join(dir, "links.json"));
+    run = await journeys({ save: true }, "job-shop");
+    assert.equal(run.status, "error");
+    const said = JSON.stringify(run.error);
+    assert.match(said, /doesn't read, so nothing is saved/);
+    assert.match(said, /journeys\/broken\.yaml: step 1: unknown verb \\"teleport\\"/);
+    assert.match(said, /links\.json is missing/);
+    assert.equal((await kept(shopNode)).version, before.version, "nothing saved");
+
+    // As it should be: journeys/ saved beside the stack as strut keeps it.
+    await rm(join(dir, "broken.yaml"));
+    await writeInPod(shopPod, { "journeys/links.json": JOURNEYS["journeys/links.json"] });
+    run = await journeys({ save: true }, "job-shop");
+    assert.equal(run.status, "success", JSON.stringify(run.error));
+    assert.equal(run.out.version, before.version + 1);
+    assert.match(run.out.note, /saved to strut as version \d+, 1 journey: every pod of shop starts with them/);
+    same((await kept(shopNode)).files, { ...bytes(before.files), ...JOURNEYS });
+
+    // Again, as it is: no new version.
+    run = await journeys({ save: true }, "job-shop");
+    assert.deepEqual([run.out.version, /nothing to save/.test(run.out.note)], [before.version + 1, true]);
+  });
+
+  it("a bake keeps the journeys strut keeps: the pod's own edit waits for its save", async () => {
+    await writeInPod(shopPod, { "journeys/see-shop.yaml": SEE_SHOP.replace("[Shop]", "[Store]"), "check.sh": "curl -fsS localhost:3000\n" });
+    await bake({});
+    latest().state = "ready";
+    const out = await bake({ status: true });
+    assert.equal(out.stack.state, "saved", out.stack.note);
+    assert.match(out.stack.note, /Its journeys\/ is kept as strut has it: the pod's differs, and journeys are saved with `journeys \{ save: true \}`, never by a bake\.$/);
+    const now = bytes((await kept(shopNode)).files);
+    assert.equal(now["check.sh"]!.toString(), "curl -fsS localhost:3000\n", "the stack is the pod's");
+    assert.equal(now["journeys/see-shop.yaml"]!.toString(), SEE_SHOP, "the journey is the one saved, not the pod's edit");
+  });
+
+  it("a pod launched from an image gets the newest saved journeys over the image's, and a later claim keeps the agent's", async (t) => {
+    // The image: shop's pod as it is, its journey edited and never saved.
+    service.images.set("shop", { image: 9, from: service.workspaces(shopPod) });
+    t.after(() => void service.images.delete("shop"));
+    const job = "job-shop-journeys";
+    const out = await claim("shop", "ada", job);
+    assert.equal(out.image, 9);
+    assert.deepEqual(out.journeys, { path: "/workspaces/.pod/journeys", version: (await kept(shopNode)).version, state: "written" });
+    const files = await inPod(out.pod);
+    assert.equal(files["journeys/see-shop.yaml"]!.toString(), SEE_SHOP, "the saved journey, not the image's");
+    assert.equal(files["check.sh"]!.toString(), "curl -fsS localhost:3000\n", "the rest of .pod/ is the image's");
+    assert.ok(!(await exists(join(service.workspaces(out.pod), ".pod", "journeys.new"))), "moved into place whole");
+
+    // The agent edits a journey; claiming the pod again keeps the edit.
+    await writeInPod(out.pod, { "journeys/see-shop.yaml": "claim: edited\nsteps:\n  - open: /\n" });
+    const again = await claim("shop", "ada", job);
+    assert.equal(again.pod, out.pod);
+    assert.equal(again.journeys, undefined);
+    assert.equal((await inPod(out.pod))["journeys/see-shop.yaml"]!.toString(), "claim: edited\nsteps:\n  - open: /\n");
+    await step("stadeum/pods/release", {}, "ada", job);
+  });
+
+  it("the journeys workflow, run with no job, starts a Journey Tests job that runs it, and claims no pod", async () => {
+    const started: any[] = [];
+    const jobStart = {
+      type: "job/start",
+      input: { parse: (v: unknown) => v },
+      async run(config: any, ctx: any) {
+        started.push({ config, actor: ctx.actor, job: ctx.job });
+        return { job: "job-journeys-1", runId: "run-journeys-1", callback: null, workflow: "job" };
+      },
+    };
+    const claims = service.claims.length;
+    const run = await withStep("job/start", jobStart, () => journeysWorkflow({ workspace: "shop", journeys: ["see-shop"], mode: "free" }));
+    assert.equal(run.status, "success", JSON.stringify(run.error));
+    assert.deepEqual(run.output, { job: "job-journeys-1", runId: "run-journeys-1", note: "Job job-journeys-1 runs shop's journeys on a fresh pod: its report is that job's." });
+    assert.equal(started.length, 1);
+    assert.deepEqual([started[0].actor, started[0].job, started[0].config.kind, started[0].config.title], ["ada", undefined, "Journey Tests", "shop journeys"]);
+    assert.match(started[0].config.prompt, /as the Workspace Journeys page \(under Journey Tests\) says: meta\/run-workflow \{ name: "stadeum\/pods\/journeys", input: \{"workspace":"shop","journeys":\["see-shop"\],"mode":"free"\} \}/);
+    assert.equal(service.claims.length, claims, "no pod claimed");
+  });
+
+  it("the journeys workflow plays on a fresh pod of its own: a job that holds one already is refused, and its pod left alone", async () => {
+    const run = await journeysWorkflow({ workspace: "shop" }, "job-shop");
+    assert.equal(run.status, "error");
+    assert.match(JSON.stringify(run.error), new RegExp(`this job holds the pod ${shopPod} already`));
+    assert.ok((await holdsOf("job-shop")).some((h) => h.id === shopPod), "still held");
+  });
+
+  it("the journeys workflow brings a fresh pod to the default branches and up; one that doesn't pass pod check fails every journey at step 0, and is released", async (t) => {
+    service.images.set("shop", { image: 10, from: service.workspaces(shopPod) });
+    await writeFile(join(service.bin, "check.exit"), "1");
+    t.after(async () => {
+      service.images.delete("shop");
+      await rm(join(service.bin, "check.exit"), { force: true });
+    });
+    const head = a.commit("acme/web");
+    const job = "job-shop-run-1";
+    const run = await journeysWorkflow({ workspace: "shop", mode: "free" }, job);
+    assert.equal(run.status, "success", JSON.stringify(run.error));
+    const out = run.output;
+    assert.deepEqual([out.passed, out.failed, out.flaky], [0, 1, 0]);
+    const [r] = out.results;
+    assert.deepEqual([r.journey, r.claim, r.pass, r.failed.step, r.failed.verb, r.failed.expected], ["see-shop", "A shopper sees the shop", false, 0, "setup", "`pod check` passes"]);
+    assert.match(r.failed.seen, /pod check: stand-in[\s\S]*pod logs: pod logs -n 60: stand-in/);
+    assert.equal(out.report, "journeys-report/index.html");
+    assert.ok(await exists(join(await jobDir(job), "journeys-report", "index.html")), "the report, in the job's directory");
+
+    // In the pod: each repository at its default branch's head, then up, check and the logs.
+    const pod = podOf("pod check")!;
+    const ran = execsOf(pod).map((e) => e.cmd);
+    const at = (re: RegExp) => ran.findIndex((c) => re.test(c));
+    assert.ok(at(/^b=.*'web'.*checkout -q -f -B/) < at(/^pod up$/) && at(/^pod up$/) < at(/^pod check$/) && at(/^pod check$/) < at(/^pod logs -n 60$/), ran.join("\n"));
+    assert.equal(git(join(service.workspaces(pod), "web"), "rev-parse", "HEAD"), head, "web at main's head");
+    // Released, as it would be after any failure.
+    assert.deepEqual(await holdsOf(job), []);
+    const gone = await fetch(`${service.url}/pods/${pod}`, { method: "DELETE", headers: { authorization: `Bearer ${PODS_TOKEN}` } });
+    assert.equal(gone.status, 404, "the service has no such pod any more");
+  });
+
+  it("the journeys tool plays the pod's own journeys, its pending edits too, through a fresh link each and the pod's shell, and answers a claim's check", { skip: NO_BROWSER }, async (t) => {
+    service.images.set("shop", { image: 11, from: service.workspaces(shopPod) });
+    service.apps.set(3000, shop.url);
+    t.after(() => {
+      service.images.delete("shop");
+      service.apps.delete(3000);
+    });
+    const job = "job-shop-play";
+    const out = await claim("shop", "ada", job);
+    shop.in.pod = out.pod;
+    // A journey this job wrote and hasn't saved: played as the pod has it.
+    await writeInPod(out.pod, { "journeys/add.yaml": ADD });
+    const run = await journeys({ mode: "free" }, job);
+    assert.equal(run.status, "success", JSON.stringify(run.error));
+    assert.deepEqual([run.out.passed, run.out.failed, run.out.flaky], [2, 0, 0], JSON.stringify(run.out.results, null, 2));
+    assert.deepEqual(run.out.results.map((r: any) => r.journey), ["add", "see-shop"]);
+    assert.ok(run.out.results.every((r: any) => r.frames?.length), "a frame for each step");
+    assert.ok(execsOf(out.pod).some((e) => e.cmd === "cat cart.json"), "check.run ran in the pod");
+    assert.equal(typeof run.out.podMinutes, "number");
+
+    const check = await journeys({ mode: "free", check: true }, job);
+    assert.equal(check.status, "success", JSON.stringify(check.error));
+    assert.equal(check.out.supports, true, check.out.content);
+    assert.match(check.out.content, /^2 of 2 passed on shop's pod\.$/);
+    assert.deepEqual(check.out.locator, { path: "journeys-report/index.html", url: run.out.url });
+    await step("stadeum/pods/release", {}, "ada", job);
+  });
+
+  it("the journeys workflow plays a fresh pod's saved journeys once pod check passes, and releases it", { skip: NO_BROWSER }, async (t) => {
+    service.images.set("shop", { image: 12, from: service.workspaces(shopPod) });
+    service.apps.set(3000, shop.url);
+    t.after(() => {
+      service.images.delete("shop");
+      service.apps.delete(3000);
+    });
+    const job = "job-shop-run-2";
+    const run = await journeysWorkflow({ workspace: "shop", mode: "free" }, job);
+    assert.equal(run.status, "success", JSON.stringify(run.error));
+    assert.deepEqual([run.output.passed, run.output.failed], [1, 0], JSON.stringify(run.output.results, null, 2));
+    assert.deepEqual(await holdsOf(job), []);
   });
 
   // ── on: a workspace made, a workspace deleted ───────────────────────────

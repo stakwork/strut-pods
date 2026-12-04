@@ -1,5 +1,5 @@
 import { z, defineStep } from "strut";
-import { call, FOLDER, gitAuth, held, hold, modelKeys, problem, podd, quote, revokeKey, run, signIn, STACK, storedStack, trialWorkspace, workspaceOf, WORKSPACE, writeStack, type Ctx, type Repository, type Space } from "./_pods.js";
+import { call, FOLDER, gitAuth, held, hold, JOURNEYS, modelKeys, problem, podd, quote, revokeKey, run, signIn, splitStack, STACK, storedStack, trialWorkspace, workspaceOf, WORKSPACE, writeFolder, writeStack, type Ctx, type Repository, type Space } from "./_pods.js";
 
 interface PodView {
   pod: string;
@@ -102,6 +102,33 @@ async function bringStack(c: Ctx, p: string, space: Space): Promise<StackBrought
   }
 }
 
+interface JourneysBrought {
+  path: string;
+  version: number;
+  state: "written" | "failed";
+  problem?: string;
+}
+
+/**
+ * The workspace's newest saved journeys, from strut, written over the
+ * `.pod/journeys/` a pod from an image has baked in: a pod always starts
+ * with the journeys strut keeps, and an image never carries stale ones
+ * (none, when strut keeps a stack with none). Undefined when strut keeps no
+ * `.pod/` for the workspace: the image's stay. Only when the pod launches,
+ * so a later claim keeps what the agent changed.
+ */
+async function bringJourneys(c: Ctx, p: string, space: Space): Promise<JourneysBrought | undefined> {
+  const stored = await storedStack(c, space.ref_id);
+  if (!stored) return undefined;
+  const path = `${STACK}/${JOURNEYS}`;
+  try {
+    await writeFolder(c, p, `.pod/${JOURNEYS}`, splitStack(stored.files).journeys);
+    return { path, version: stored.version, state: "written" };
+  } catch (e) {
+    return { path, version: stored.version, state: "failed", problem: e instanceof Error ? e.message : String(e) };
+  }
+}
+
 export default defineStep({
   type: "stadeum/pods/claim",
   description:
@@ -109,7 +136,7 @@ export default defineStep({
     "the services they need under Docker and the apps under pm2, each port served over HTTPS. " +
     "The first call launches it, from the workspace's newest image (its stack already running) or a bare one; later calls return the same pod. " +
     "A workspace the box keeps has its repositories cloned into a bare pod, with the .pod/ its last bake kept, or fetched in a pod from an image, " +
-    "where the image's checkouts of repositories the workspace no longer has are removed. " +
+    "where the image's checkouts of repositories the workspace no longer has are removed, and its .pod/journeys/ is replaced by the workspace's newest saved journeys. " +
     "On a box with a model gateway, the pod gets a model key of its own, billed to the person (`models`); claim at the start of each turn that works in the pod, so it never runs out. " +
     "Then work IN the pod with the pod tools (bash, edit, git, url), never with your own bash or editor, which act on strut's disk. " +
     "A workspace is a short lowercase name, as the box keeps it (\"hive\"). Read the Pod page for the loop.",
@@ -138,6 +165,10 @@ export default defineStep({
       .object({ path: z.string(), version: z.number(), state: z.enum(["written", "kept", "failed"]), problem: z.string().optional() })
       .optional()
       .describe("A bare pod's /workspaces/.pod, when strut keeps the workspace's: written from its latest version, kept as the pod had it, or failed with why"),
+    journeys: z
+      .object({ path: z.string(), version: z.number(), state: z.enum(["written", "failed"]), problem: z.string().optional() })
+      .optional()
+      .describe("A pod launched from an image: its /workspaces/.pod/journeys, the workspace's newest saved ones from strut in place of the image's, or failed with why"),
     models: z
       .object({ state: z.enum(["set", "kept", "none"]), until: z.string().optional(), problem: z.string().optional() })
       .optional()
@@ -177,10 +208,9 @@ export default defineStep({
 
     // Only the claim that launched it (the service's 201): a later one of
     // the same pod keeps whatever the agent cloned on purpose.
-    const removed =
-      r.status === 201 && p.image !== null && space && c.control?.state !== "cancelling"
-        ? await prune(c, p.pod, space.repositories.map((x) => x.name).filter((n) => FOLDER.test(n)))
-        : [];
+    const launched = r.status === 201 && p.image !== null && space && c.control?.state !== "cancelling" ? space : undefined;
+    const removed = launched ? await prune(c, p.pod, launched.repositories.map((x) => x.name).filter((n) => FOLDER.test(n))) : [];
+    const journeys = launched ? await bringJourneys(c, p.pod, launched) : undefined;
     const brought: Brought[] = [];
     const taken = new Set<string>();
     for (const repo of space?.repositories ?? []) {
@@ -215,6 +245,7 @@ export default defineStep({
     if (removed.length) note += ` Removed the image's checkouts of repositories not in the workspace: ${removed.join(", ")}.`;
     if (brought.some((b) => b.state === "failed")) note += " Some of its repositories aren't here: each one's problem says why.";
     if (stack?.state === "failed") note += ` Its .pod/ from strut couldn't be written to ${STACK}: its problem says why.`;
+    if (journeys?.state === "failed") note += ` Its saved journeys couldn't be written to ${journeys.path}: its problem says why.`;
     if (models?.state === "none") note += " It has no model key: `models.problem` says why.";
     return {
       pod: p.pod,
@@ -226,6 +257,7 @@ export default defineStep({
       ...(brought.length ? { repositories: brought } : {}),
       ...(removed.length ? { removed } : {}),
       ...(stack ? { stack } : {}),
+      ...(journeys ? { journeys } : {}),
       ...(models ? { models } : {}),
       note,
     };

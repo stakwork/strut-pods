@@ -10,8 +10,9 @@ services they need under Docker and the apps being developed under pm2,
 and serves each port over HTTPS.
 
 Work in it with the pod tools: `claim`, `bash`, `edit`, `git`, `url`,
-`bake` and `release` (as tools, `stadeum_pods_<name>`). They act in the
-pod. Your own `bash` and editor act on strut's disk, never on the pod.
+`journeys`, `bake` and `release` (as tools, `stadeum_pods_<name>`). They
+act in the pod. Your own `bash` and editor act on strut's disk, never on
+the pod.
 
 ## The loop
 
@@ -38,12 +39,24 @@ pod. Your own `bash` and editor act on strut's disk, never on the pod.
    who can watch it change as you work. Each `url` also sets a button on
    the person's job card (below). Log in as the test user and open
    the pages that matter. A page that answers isn't proof that it works.
-4. **Push** the work on a branch and open a PR with `git`
+4. **Run the journeys** when the workspace has them
+   (`/workspaces/.pod/journeys/`, the `Workspace Journeys` page): play
+   them with `journeys` once the change works. For a new feature a person
+   would click through, write a journey and play it until it passes. A
+   failure warns, never blocks the push: fix what the change broke, or
+   say why the journey is out of date. Never save a journey here
+   (`save`): the saved ones are the default branches'. Put each journey
+   you changed or added in the pull request's description, under a
+   **Journeys** heading, as a YAML diff, beside the count and the report,
+   to be saved once it merges. The job's claim gets a check of its own,
+   `{ type: stadeum/pods/journeys, config: { check: true } }`, so
+   verifying the job plays them and keeps the report as its evidence.
+5. **Push** the work on a branch and open a PR with `git`
    (`push -u origin <branch>` with `pr`). A commit is the person's: every
    command in the pod carries their GitHub name and email. Never set a
    name or email of your own. When git asks who you are, no GitHub
    account is connected for them: say so.
-5. **Bake again** when the setup changed: `.pod/`, a new service, a new
+6. **Bake again** when the setup changed: `.pod/`, a new service, a new
    connection between the systems. Then end your turn, as bake's answer
    says: strut gives the job a turn once the image is ready or failed. A
    failed image's reason is the error to fix before you bake again. In
@@ -100,6 +113,10 @@ workspace has none. Each file is the stock tool's own format:
 - `check.sh` (optional): exits 0 when the app works.
 - `Dockerfile` (optional): system packages, `FROM ghcr.io/stakwork/pods-base`.
   Try a package by hand in the pod first (you're root), then move it here.
+- `journeys/` (optional): the workspace's journeys (`Workspace
+  Journeys`). Strut saves them on their own, with `journeys { save: true
+  }`, never with a bake: a bake keeps the saved ones, and a pod from an
+  image starts with the newest saved ones.
 
 `.pod/` can hold anything these use: a stub's config, seed data, an env
 file. A bake keeps `/workspaces` and what `.pod/` does, nothing else: a
