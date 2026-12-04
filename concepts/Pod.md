@@ -45,10 +45,11 @@ pod. Your own `bash` and editor act on strut's disk, never on the pod.
    account is connected for them: say so.
 5. **Bake again** when the setup changed: `.pod/`, a new service, a new
    connection between the systems. Then end your turn, as bake's answer
-   says: strut gives the job a turn once the image is ready or failed. In
-   it, pass `bake` (`status: true`) `edits` to the workspace's page,
-   `<workspace> workspace`, for what changed in how its systems connect
-   or run (`Pod Setup` says what the page holds), and update
+   says: strut gives the job a turn once the image is ready or failed. A
+   failed image's reason is the error to fix before you bake again. In
+   the turn a ready one gives, pass `bake` (`status: true`) `edits` to the
+   workspace's page, `<workspace> workspace`, for what changed in how its
+   systems connect or run (`Pod Setup` says what the page holds), and update
    `.pod/check.sh` when what proves the app works changed. That call also
    saves `/workspaces/.pod` to strut, so `.pod/` needs no pull request.
 
@@ -101,7 +102,9 @@ workspace has none. Each file is the stock tool's own format:
   Try a package by hand in the pod first (you're root), then move it here.
 
 `.pod/` can hold anything these use: a stub's config, seed data, an env
-file.
+file. A bake keeps `/workspaces` and what `.pod/` does, nothing else: a
+tool installed by hand elsewhere (`npm i -g yarn`, `apt-get install`) goes
+in `setup.sh` or the `Dockerfile`.
 
 ## Rules of thumb
 

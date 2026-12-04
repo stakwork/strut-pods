@@ -57,6 +57,11 @@ connection you wire is an arrow on the workspace's page.
 - `pod up`, then `pod status`. When something fails, read
   `pod logs <name> -n 100`, fix the config, and try again. Each try
   takes seconds.
+- When a repository's own code is what fails in a pod (a build that
+  removes a folder it could only empty, a tool it assumes is installed),
+  work around it in `.pod/` so the setup goes on, and open a pull request
+  on that repository with the lasting fix, saying which workaround it
+  lets you remove.
 - Stub what the workspace calls out to, and ask the person only for what
   nothing can stand in for (`Pod`'s rules of thumb).
 - Look at it as a person would: from the links the person gets
@@ -68,16 +73,22 @@ connection you wire is an arrow on the workspace's page.
   every bake. What it leaves behind is baked: make it safe to run twice,
   and leave the app as a person would find it.
 - Bake once `pod check` passes and it looks right. A bake starts again
-  from the repositories and `/workspaces/.pod` alone, on a fresh machine:
-  it runs `pod up` and `pod check` there and keeps what they leave.
-  Whatever you did by hand that isn't in `.pod/` (a package installed, a
-  database seeded, a variable set) won't be in the image.
+  on a fresh machine, from the base image and `/workspaces` alone: it
+  runs `pod up` and `pod check` there and keeps what they leave.
+  Whatever you did by hand that isn't in `.pod/` (a global tool such as
+  `yarn`, a system package, a database seeded, a variable set) won't be
+  in the image: `setup.sh` or the `Dockerfile` installs it.
+- `setup.sh` runs in two places, and must work in both. In a bake, the
+  git-ignored folders (`node_modules`, a build's output) aren't there:
+  setup makes them. In a pod from an image, they may be mount points
+  (kept in memory): empty one, never remove it. Try it from scratch
+  before you bake.
 - Starting a bake ends your turn, as its answer says: don't sleep or
   poll. Strut gives the job a turn once the image is ready or failed,
   having saved `/workspaces/.pod` to strut as the workspace's next
   version, so every later bare pod starts from it. `.pod/` goes in no
-  repository and no pull request. A failed image says why: fix it in the
-  pod and bake again.
+  repository and no pull request. A failed image's reason is the error
+  the bake's own `pod up` hit: fix that in `.pod/` and bake again.
 
 ## The workspace's page
 
