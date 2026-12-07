@@ -1,9 +1,10 @@
 description: >-
   Play a workspace's journeys on a fresh pod: from its newest image, each
-  repository at its default branch's head, `pod up` and `pod check`, then
-  strut's report (journeys-report/index.html), and the pod released whatever
-  happened. Run with no job, as an automation a person sets up runs it, it
-  starts a Journey Tests job that runs it, and answers { job, runId }.
+  repository at its default branch's head, `pod up` and `pod check`, each
+  journey recorded as a claim about the workspace and each play as its
+  evidence, and the pod released whatever happened. Run with no job, as an
+  automation a person sets up runs it, it starts a Journey Tests job that
+  runs it, and answers { job, runId }.
 input:
   workspace: { type: string, description: "the workspace, by its name: stadeum" }
   journeys: { type: json, required: false, description: "only these journeys, by file name; all of them when left out" }

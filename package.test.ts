@@ -1344,7 +1344,7 @@ describe("stadeum/pods on strut", { timeout: 300_000 }, () => {
     const claims = service.claims.length;
     const run = await withStep("job/start", jobStart, () => journeysWorkflow({ workspace: "shop", journeys: ["see-shop"], mode: "free" }));
     assert.equal(run.status, "success", JSON.stringify(run.error));
-    assert.deepEqual(run.output, { job: "job-journeys-1", runId: "run-journeys-1", note: "Job job-journeys-1 runs shop's journeys on a fresh pod: its report is that job's." });
+    assert.deepEqual(run.output, { job: "job-journeys-1", runId: "run-journeys-1", note: "Job job-journeys-1 runs shop's journeys on a fresh pod, and records them as shop's claims." });
     assert.equal(started.length, 1);
     assert.deepEqual([started[0].actor, started[0].job, started[0].config.kind, started[0].config.title], ["ada", undefined, "Journey Tests", "shop journeys"]);
     assert.match(started[0].config.prompt, /as the Workspace Journeys page \(under Journey Tests\) says: meta\/run-workflow \{ name: "stadeum\/pods\/journeys", input: \{"workspace":"shop","journeys":\["see-shop"\],"mode":"free"\} \}/);
@@ -1374,8 +1374,8 @@ describe("stadeum/pods on strut", { timeout: 300_000 }, () => {
     const [r] = out.results;
     assert.deepEqual([r.journey, r.claim, r.pass, r.failed.step, r.failed.verb, r.failed.expected], ["see-shop", "A shopper sees the shop", false, 0, "setup", "`pod check` passes"]);
     assert.match(r.failed.seen, /pod check: stand-in[\s\S]*pod logs: pod logs -n 60: stand-in/);
-    assert.equal(out.report, "journeys-report/index.html");
-    assert.ok(await exists(join(await jobDir(job), "journeys-report", "index.html")), "the report, in the job's directory");
+    // The pod never came up: that says nothing about the workspace, so nothing is recorded.
+    assert.deepEqual([out.claims, out.node, out.notRecorded], [undefined, undefined, undefined]);
 
     // In the pod: each repository at its default branch's head, then up, check and the logs.
     const pod = podOf("pod check")!;
@@ -1405,7 +1405,9 @@ describe("stadeum/pods on strut", { timeout: 300_000 }, () => {
     assert.equal(run.status, "success", JSON.stringify(run.error));
     assert.deepEqual([run.out.passed, run.out.failed, run.out.flaky], [2, 0, 0], JSON.stringify(run.out.results, null, 2));
     assert.deepEqual(run.out.results.map((r: any) => r.journey), ["add", "see-shop"]);
-    assert.ok(run.out.results.every((r: any) => r.frames?.length), "a frame for each step");
+    assert.ok(run.out.results.every((r: any) => /^\/jobs\/job-shop-play\/files\/.+\/walkthrough\.json$/.test(r.walkthrough)), "a recording of each, in the job's files");
+    // A job's own pod holds its unmerged edits: nothing is kept as the workspace's claims.
+    assert.deepEqual([run.out.claims, run.out.node], [undefined, undefined]);
     assert.ok(execsOf(out.pod).some((e) => e.cmd === "cat cart.json"), "check.run ran in the pod");
     assert.equal(typeof run.out.podMinutes, "number");
 
@@ -1413,7 +1415,9 @@ describe("stadeum/pods on strut", { timeout: 300_000 }, () => {
     assert.equal(check.status, "success", JSON.stringify(check.error));
     assert.equal(check.out.supports, true, check.out.content);
     assert.match(check.out.content, /^2 of 2 passed on shop's pod\.$/);
-    assert.deepEqual(check.out.locator, { path: "journeys-report/index.html", url: run.out.url });
+    // The first journey's recording: none failed.
+    assert.match(check.out.locator.url, /^\/jobs\/job-shop-play\/files\/.+\/walkthrough\.json$/);
+    assert.equal(`/jobs/job-shop-play/files/${check.out.locator.path}`, check.out.locator.url);
     await step("stadeum/pods/release", {}, "ada", job);
   });
 
@@ -1429,6 +1433,12 @@ describe("stadeum/pods on strut", { timeout: 300_000 }, () => {
     assert.equal(run.status, "success", JSON.stringify(run.error));
     assert.deepEqual([run.output.passed, run.output.failed], [1, 0], JSON.stringify(run.output.results, null, 2));
     assert.deepEqual(await holdsOf(job), []);
+    // Each journey is a claim about the workspace, and this play its evidence.
+    assert.equal(run.output.node, "Workspace/shop", run.output.notRecorded);
+    assert.deepEqual(run.output.claims.map((c: any) => [c.journey, c.claim, c.status, c.played]), [["see-shop", "A shopper sees the shop", "supported", true]]);
+    const res = await strut.app.request("/claims?kind=node&name=Workspace/shop", { headers: { "x-strut-actor": "ada" } });
+    const listed = (await res.json()) as any;
+    assert.deepEqual(listed.claims.map((c: any) => [c.text, c.status]), [["A shopper sees the shop", "supported"]]);
   });
 
   // ── on: a workspace made, a workspace deleted ───────────────────────────

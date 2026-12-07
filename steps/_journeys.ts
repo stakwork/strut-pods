@@ -10,7 +10,11 @@
  * knows nothing of pods: this package hands it the pod — the files as the
  * pod has them (a job's pending edits included), a fresh link for each
  * browser session, and a shell in the pod for `check.run`, `seed.run` and
- * `{{ env.* }}`. Strut writes the report (`app/journey-report`).
+ * `{{ env.* }}`. Played on a fresh pod (the `journeys` workflow), they are
+ * the workspace's CLAIMS: strut records each journey as a claim about the
+ * `Workspace` node and each play as its evidence (`node`, strut's
+ * plans/workspace-journey-claims.md). A job's own pod holds its unmerged
+ * edits, so its plays are recorded nowhere.
  *
  * Strut keeps them with the rest of `.pod/` on the Workspace node, but
  * saved on their own (`save`), never by a bake: a save makes a version in
@@ -28,7 +32,6 @@ import {
   splitStack,
   STACK,
   storedStack,
-  strutStep,
   workspaceOf,
   type Ctx,
   type Held,
@@ -46,6 +49,9 @@ const LINK_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 
 export type Mode = "free" | "full";
 
+/** The graph type whose node a workspace is: what its journeys are claims about. */
+const WORKSPACE_TYPE = "Workspace";
+
 /** A journey's result, as strut gives it (src/journeys/result.ts). */
 export interface Result {
   journey: string;
@@ -55,17 +61,32 @@ export interface Result {
   flaky?: true;
   failed?: { step: number; verb: string; expected: string; seen: string };
   notJudged: number[];
+  /** Its recording, a frame per step: a served path in the job's files. */
   walkthrough?: string;
   cost: number;
-  frames?: string[];
 }
 
-/** One run's journeys, played: what strut's report takes. */
+/** A journey's claim as strut keeps it (src/journeys/claims.ts `JourneyClaimRow`). */
+export interface ClaimRow {
+  journey: string;
+  claim: string;
+  status: "supported" | "refuted" | "stale" | "unknown";
+  verdict?: string;
+  walkthrough?: string;
+  at?: string;
+  played?: true;
+  notPlayed?: string;
+}
+
+/** One run's journeys, played: what strut's web runner answers. */
 interface Run {
   app: string;
   target?: "web";
   commits?: Record<string, string>;
   results: Result[];
+  /** With `node`: the workspace's claims after this play, or why they were not recorded. */
+  claims?: ClaimRow[];
+  notRecorded?: string;
 }
 
 /** `ctx.services.journeys`, as this package calls it (contract C3). */
@@ -80,20 +101,25 @@ interface Journeys {
     commits?: Record<string, string>;
     step: unknown;
     model?: string;
+    node?: { type: string; name: string };
   }): Promise<Run>;
   check(files: Record<string, Uint8Array>): Promise<{ ok: boolean; journeys: string[]; errors: string[]; warnings: string[] }>;
 }
 
-/** What a play answers: strut's report, and the pod's minutes. */
+/** What a play answers: the counts, each result, the pod's minutes, and,
+ *  played on a fresh pod, the workspace's claims as strut keeps them. */
 export interface Played {
   passed: number;
   failed: number;
   flaky: number;
   cost: number;
   podMinutes: number;
-  report: string;
-  url: string;
   results: Result[];
+  /** The workspace whose claims they are (`Workspace/<name>`), and each claim. */
+  node?: string;
+  claims?: ClaimRow[];
+  /** Why the play was not recorded, when it should have been. */
+  notRecorded?: string;
 }
 
 function journeysOf(c: Ctx): Journeys {
@@ -127,7 +153,7 @@ export function portsOf(files: Record<string, Buffer>): Record<string, number> |
   return ports;
 }
 
-/** Each repository under /workspaces at its commit, for the report. */
+/** Each repository under /workspaces at its commit: the code a play is of. */
 async function commitsOf(c: Ctx, pod: string): Promise<Record<string, string>> {
   const r = await run(c, pod, 'for d in */; do d="${d%/}"; [ -e "$d/.git" ] && printf "%s %s\\n" "$d" "$(git -C "$d" rev-parse HEAD 2>/dev/null)"; done; true');
   const out: Record<string, string> = {};
@@ -138,22 +164,33 @@ async function commitsOf(c: Ctx, pod: string): Promise<Record<string, string>> {
   return out;
 }
 
-/** Strut's report of a run: `journeys-report/index.html` in the job's directory. */
-async function report(c: Ctx, played: Run, mode: Mode, since: number): Promise<Played> {
-  const r = await strutStep<Omit<Played, "podMinutes">>(c, "app/journey-report", { runs: [played], mode });
-  if (!r) throw new Error("this strut has no app/journey-report to write the journeys' report with");
-  return { passed: r.passed, failed: r.failed, flaky: r.flaky ?? 0, cost: r.cost, podMinutes: minutesSince(since), report: r.report, url: r.url, results: r.results };
+/** A run as a play answers it: a flaky journey is counted apart, never as passed. */
+function answer(run: Run, since: number, node?: string): Played {
+  const results = run.results;
+  return {
+    passed: results.filter((r) => r.pass && !r.flaky).length,
+    failed: results.filter((r) => !r.pass).length,
+    flaky: results.filter((r) => r.flaky).length,
+    cost: Math.round(results.reduce((n, r) => n + r.cost, 0) * 10_000) / 10_000,
+    podMinutes: minutesSince(since),
+    results,
+    ...(node ? { node } : {}),
+    ...(run.claims ? { claims: run.claims } : {}),
+    ...(node && !run.claims ? { notRecorded: run.notRecorded ?? "this strut keeps no claims about a workspace's journeys (stakwork/strut, plans/workspace-journey-claims.md)" } : {}),
+  };
 }
 
 export const minutesSince = (t: number) => Math.round((Date.now() - t) / 6_000) / 10;
 
 /**
- * Plays the workspace's journeys in the pod `h`, as the pod has them, and
- * writes the report. Throws when there is nothing to play: no journeys, a
- * `links.json` that doesn't say where they open, a strut that can't play
- * them. A journey that fails is a result.
+ * Plays the workspace's journeys in the pod `h`, as the pod has them. With
+ * `record` (a fresh pod: the saved journeys, the default branches), strut
+ * records them as the workspace's claims and each play as their evidence.
+ * Throws when there is nothing to play: no journeys, a `links.json` that
+ * doesn't say where they open, a strut that can't play them. A journey that
+ * fails is a result.
  */
-export async function play(c: Ctx, h: Held, o: { journeys?: string[]; mode: Mode }, since = Date.now()): Promise<Played> {
+export async function play(c: Ctx, h: Held, o: { journeys?: string[]; mode: Mode; record?: boolean }, since = Date.now()): Promise<Played> {
   const journeys = journeysOf(c);
   const files = (await readFolder(c, h.pod, JOURNEYS_DIR)) ?? {};
   if (!Object.keys(files).some(isJourney)) throw new Error(`${h.workspace} has no journeys in ${WHERE}: the Workspace Journeys page says how to write one`);
@@ -173,15 +210,17 @@ export async function play(c: Ctx, h: Held, o: { journeys?: string[]; mode: Mode
     mode: o.mode,
     commits: await commitsOf(c, h.pod),
     step: c,
+    ...(o.record ? { node: { type: WORKSPACE_TYPE, name: h.workspace } } : {}),
   });
-  return report(c, played, o.mode, since);
+  return answer(played, since, o.record ? `${WORKSPACE_TYPE}/${h.workspace}` : undefined);
 }
 
 /**
- * The report when the pod never came up (`pod up` or `pod check` failed):
+ * The answer when the pod never came up (`pod up` or `pod check` failed):
  * each journey failed at step 0, verb `setup`, with what the pod said. That
  * is the setup's to fix (a Pod job, then a bake), neither the app's nor
- * the test's. Throws when the pod holds no journeys to report on.
+ * the test's, and it says nothing about the workspace's claims: none is
+ * recorded. Throws when the pod holds no journeys to answer for.
  */
 export async function setupFailed(c: Ctx, h: Held, o: { journeys?: string[]; mode: Mode }, expected: string, seen: string, since: number): Promise<Played> {
   const files = (await readFolder(c, h.pod, JOURNEYS_DIR).catch(() => undefined)) ?? {};
@@ -201,17 +240,21 @@ export async function setupFailed(c: Ctx, h: Held, o: { journeys?: string[]; mod
     notJudged: [],
     cost: 0,
   }));
-  return report(c, { app: h.workspace, target: "web", commits: await commitsOf(c, h.pod).catch(() => ({})), results }, o.mode, since);
+  return answer({ app: h.workspace, target: "web", results }, since);
 }
 
 /** A play as a claim's check: supports when no journey failed (a flaky
- *  one is named, never counted as passed), the report as its locator. */
-export function asCheck(workspace: string, p: Played): { supports: boolean; content: string; locator: { path: string; url: string } } {
+ *  one is named, never counted as passed); its locator is the recording of
+ *  the first failure, else of the first journey. */
+export function asCheck(workspace: string, p: Played): { supports: boolean; content: string; locator?: { path?: string; url: string } } {
   const total = p.results.length;
   const said = [`${p.passed} of ${total} passed${p.failed ? ` · ${p.failed} failed` : ""}${p.flaky ? ` · ${p.flaky} flaky` : ""} on ${workspace}'s pod.`];
   for (const r of p.results.filter((x) => !x.pass)) said.push(`${r.journey} failed at step ${r.failed?.step} (${r.failed?.verb}): expected ${r.failed?.expected}; saw ${r.failed?.seen}.`);
   for (const r of p.results.filter((x) => x.flaky)) said.push(`${r.journey} is flaky: it failed at step ${r.failed?.step} (${r.failed?.verb}) the first time and passed played again.`);
-  return { supports: p.failed === 0 && total > 0, content: said.join(" ").slice(0, 2_000), locator: { path: p.report, url: p.url } };
+  const url = (p.results.find((x) => !x.pass && x.walkthrough) ?? p.results.find((x) => x.walkthrough))?.walkthrough;
+  // The recording's path in the job's files, as a job check's evidence names a file.
+  const path = url ? /^\/jobs\/[^/]+\/files\/([^?#]+)/.exec(url)?.[1] : undefined;
+  return { supports: p.failed === 0 && total > 0, content: said.join(" ").slice(0, 2_000), ...(url ? { locator: { url, ...(path ? { path } : {}) } } : {}) };
 }
 
 /**

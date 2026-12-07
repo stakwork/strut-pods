@@ -1,6 +1,6 @@
 ---
 name: Workspace Journeys
-description: "A workspace's user journeys, the tests of the app its pod runs: running them on a fresh pod when a person asks (\"run the stadeum tests\") or in a job's own pod, reading the report, each failure's choice between fixing the app and updating the test, writing a good one, and keeping them safe."
+description: "A workspace's user journeys, the tests of the app its pod runs: running them on a fresh pod when a person asks (\"run the stadeum tests\") or in a job's own pod, handing over the workspace's claims, each failure's choice between fixing the app and updating the test, writing a good one, and keeping them safe."
 parents:
   - Journey Tests
 ---
@@ -72,32 +72,40 @@ in place of the image's copy.
   It claims a fresh pod from the workspace's newest image (the baked seed
   is where every run starts), puts each repository at its default
   branch's head, runs `pod up` and `pod check`, plays the saved journeys,
-  writes the report, and releases the pod whatever happened. A job that
+  and releases the pod whatever happened. Each journey is a claim about
+  the workspace, and strut keeps each run as its evidence. A job that
   holds a pod already is refused: release it, or play in it with the
   tool. `mode`: `full` (default) has a model judge `judge` steps, a few
   cents a journey; `free` leaves them unjudged. A run takes 5 to 15
   minutes.
 - **In a job's own pod** (a Code Change, a Pod job): the `journeys` tool,
   with the same `journeys?` and `mode?`. It plays the journeys as the pod
-  has them, your edits included. Its data builds up from run to run.
+  has them, your edits included, and keeps nothing as the workspace's
+  claims. Its data builds up from run to run.
 - **On a schedule or an event**: only one the person sets up, through
   Jamie or the automations UI, on the `stadeum/pods/journeys` workflow.
   Nothing runs on its own. Run with no job, as an automation runs it, the
   workflow starts a `Journey Tests` job that runs it, and answers that
   job's id.
 
-Both answer `{ passed, failed, flaky, cost, podMinutes, report, url,
-results }`. `report` is `journeys-report/index.html` in the job's
-directory: list it as an artifact (`kind: html`).
+Both answer `{ passed, failed, flaky, cost, podMinutes, results }`; each
+result's `walkthrough` is its recording, a frame per step, in the job's
+files (`/jobs/<job>/files/<path>`). The workflow's answer also has
+`claims`: each journey's claim with its status.
 
-## Reading the report
+## Handing them over
+
+After the workflow, hand over the workspace's claims, `{ kind: "claims",
+node: "Workspace/<workspace>", title }`: each claim, whether it holds, and
+its newest recording. After the tool, hand over each failure's recording,
+`{ path: "<path>", title }`.
 
 Say the count first ("4 passed, 1 failed, 1 flaky"), what it cost and
-the pod's minutes. The report's head names the workspace and each
-repository's commit. Then, for each failure, its step, what was expected
-and what was seen (`failed: { step, verb, expected, seen }`), and the
-frame where it stopped (the last of its `frames`, as an image artifact).
+the pod's minutes. Then, for each failure, its step, what was expected
+and what was seen (`failed: { step, verb, expected, seen }`).
 
+- **Stale** (a claim's status): a later run was on newer code, and this
+  journey wasn't in it. Run it to know.
 - **Flaky**: it failed, then passed when played again from the start.
   Never count it as passed. Say which step failed the first time.
 - **Step 0, verb `setup`, in the workflow's run**: the pod didn't come
@@ -142,8 +150,8 @@ feature a person would click through:
 2. never saves it: saved now, it would fail every other run until the
    pull request merges;
 3. puts it in the pull request's description, under a **Journeys**
-   heading: the count, with the report, and each journey it changed or
-   added as a YAML diff, to be saved once the pull request merges.
+   heading: the count, and each journey it changed or added as a YAML
+   diff, to be saved once the pull request merges.
 
 ## Writing a good one
 

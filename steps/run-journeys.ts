@@ -22,7 +22,7 @@ const brief = (a: Ask) => {
   return (
     `Run the journeys of the workspace ${a.workspace} on a fresh pod, as the Workspace Journeys page (under Journey Tests) says: ` +
     `meta/run-workflow { name: "stadeum/pods/journeys", input: ${input} }. ` +
-    "Hand over the report, and say the count, the cost and each failure with its frame, its two choices (fix the app, update the test) and the one you would pick; a failure at step 0 (setup) is the setup's. " +
+    `Hand over the workspace's claims ({ kind: "claims", node: "Workspace/${a.workspace}" }), and say the count, the cost and each failure with its recording, its two choices (fix the app, update the test) and the one you would pick; a failure at step 0 (setup) is the setup's. ` +
     "An automation started this: nobody is waiting in a chat."
   );
 };
@@ -31,9 +31,11 @@ const brief = (a: Ask) => {
  * Run by the `journeys` workflow, never an agent's tool: a workspace's
  * journeys on a FRESH pod — from the workspace's newest image (its baked
  * seed is the starting state), each repository at its default branch's
- * head, `pod up`, `pod check` — then strut's report, and the pod released
- * whatever happened. A pod that doesn't come up fails every journey at
- * step 0 (`setup`), with what `pod logs` said.
+ * head, `pod up`, `pod check` — recorded by strut as the workspace's claims
+ * (each journey a claim about the `Workspace` node, each play its
+ * evidence), and the pod released whatever happened. A pod that doesn't
+ * come up fails every journey at step 0 (`setup`), with what `pod logs`
+ * said, and records nothing.
  *
  * A pod is held by a job, and an automation's run has none: run with no
  * job, it starts a `Journey Tests` job (strut's `job/start`) that runs this
@@ -42,7 +44,7 @@ const brief = (a: Ask) => {
 export default defineStep({
   type: "stadeum/pods/run-journeys",
   description:
-    "Run by the `journeys` workflow, NOT an agent's tool: a workspace's journeys on a fresh pod from its newest image, each repository at its default branch's head, `pod up` and `pod check`, then strut's report, the pod released whatever happened. " +
+    "Run by the `journeys` workflow, NOT an agent's tool: a workspace's journeys on a fresh pod from its newest image, each repository at its default branch's head, `pod up` and `pod check`, recorded by strut as the workspace's claims, the pod released whatever happened. " +
     "With no job (an automation's run), it starts a Journey Tests job that runs the workflow and answers { job, runId }. Its input is the workflow's ({ workspace, journeys?, mode? }).",
   input: z.object({
     workspace: z.string().optional().describe("The workspace. Default: the run's input"),
@@ -64,7 +66,7 @@ async function startJob(c: Ctx, ask: Ask) {
   if (c.trial) return { started: false, note: `A strut trial starts no job: one would run ${ask.workspace}'s journeys.` };
   const started = await strutStep<{ job: string; runId?: string }>(c, "job/start", { title: `${ask.workspace} journeys`, prompt: brief(ask), kind: "Journey Tests" });
   if (!started) throw new Error("journeys: a pod is held by a job, this run has none, and this strut has no job/start to start one with");
-  return { job: started.job, ...(started.runId ? { runId: started.runId } : {}), note: `Job ${started.job} runs ${ask.workspace}'s journeys on a fresh pod: its report is that job's.` };
+  return { job: started.job, ...(started.runId ? { runId: started.runId } : {}), note: `Job ${started.job} runs ${ask.workspace}'s journeys on a fresh pod, and records them as ${ask.workspace}'s claims.` };
 }
 
 /** Claim, bring to the default branches, bring up, play, release. */
@@ -76,7 +78,7 @@ async function fresh(c: Ctx, ask: Ask) {
       `journeys: this job holds the pod ${mine.pod} already, and the journeys workflow plays on a fresh pod of its own. Play in the job's pod with the journeys tool, or release it first`,
     );
   }
-  const o: { journeys?: string[]; mode: Mode } = { ...(ask.journeys?.length ? { journeys: ask.journeys } : {}), mode: ask.mode };
+  const o: { journeys?: string[]; mode: Mode; record: true } = { ...(ask.journeys?.length ? { journeys: ask.journeys } : {}), mode: ask.mode, record: true };
   try {
     const claimed = (await claim.run(claim.input.parse({ workspace: ask.workspace }), c)) as { image: number | null };
     const h = await pod(c);

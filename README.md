@@ -10,7 +10,7 @@ and a link to see it.
 | `edit { command, path, ... }` | Strut's editor (`view`, `create`, `str_replace`, `insert`) on the pod's files |
 | `git { args, repo?, pr? }` | `git <args>` in the pod, with the person's token for the remote's host for that one command. With `pr`, a push opens a pull request |
 | `url { port, path?, name? }` | A link to one of the pod's ports, `{ url, expires }`, landing on `path` (query and all). The job's hold keeps a 12-hour one at the app's root, so its checks open `{{ urls.pod }}/<path>`, and the person's job card opens it as Open pod. With `name` (another app a person opens, `admin`), the hold keeps it as `{{ urls.admin }}` instead, landing on `path` (its sign-in, or `/?key=<dev key>`), a row of its own on the card, and `urls.pod` stays put |
-| `journeys { journeys?, mode?, save?, check? }` | The workspace's journeys, `/workspaces/.pod/journeys/` as the pod has them, played by strut (`ctx.services.journeys.web`, stakwork/strut#1061) in its browser, each session through a fresh link to the pod, with the pod's shell for `check.run`, `seed.run` and `{{ env.* }}`; strut's report in the job's directory. `{ passed, failed, flaky, cost, podMinutes, report, url, results }`. `save: true` saves the journeys to strut instead, without a bake. `check: true` answers as a claim's check, the report its locator |
+| `journeys { journeys?, mode?, save?, check? }` | The workspace's journeys, `/workspaces/.pod/journeys/` as the pod has them, played by strut (`ctx.services.journeys.web`, stakwork/strut#1061) in its browser, each session through a fresh link to the pod, with the pod's shell for `check.run`, `seed.run` and `{{ env.* }}`; a recording of each in the job's directory, nothing kept as the workspace's claims. `{ passed, failed, flaky, cost, podMinutes, results }`. `save: true` saves the journeys to strut instead, without a bake. `check: true` answers as a claim's check, the first failure's recording its locator |
 | `bake { status?, page?, edits? }` | The workspace's next image, from the pod. Starting one asks strut to look every minute and give the job a turn once it's ready or failed (strut's follow-ups), so the agent ends its turn. Once this pod's image is ready, `/workspaces/.pod` saved to strut and, with `page` or `edits`, the workspace's page |
 | `release { pod? }` | Destroys the pod and revokes its model key. Strut runs it too when the job is deleted or swept. A trial's pod takes its images with it |
 
@@ -95,9 +95,14 @@ saved once it merges (the `Pod` page).
 The `journeys` workflow claims a fresh pod for its job from the
 workspace's newest image, puts each repository at its default branch's
 head (the `branch` stadeum/code read, else the remote's HEAD), runs
-`pod up` and `pod check`, plays, writes the report and releases the pod
-whatever happened. A pod that doesn't come up fails every journey at
-step 0 (`setup`), with `pod logs`. A job that holds a pod already is
+`pod up` and `pod check`, plays, and releases the pod whatever happened.
+Strut records each journey as a claim about the workspace's `Workspace`
+node and each play as its evidence (`node` in `ctx.services.journeys.web`,
+strut's `plans/workspace-journey-claims.md`), so the answer carries the
+workspace's `claims` and Jamie hands them over as `{ kind: "claims", node:
+"Workspace/<name>" }`. A job's own pod holds its unmerged edits, so the
+`journeys` tool records nothing. A pod that doesn't come up fails every
+journey at step 0 (`setup`), with `pod logs`, and records nothing. A job that holds a pod already is
 refused. Run with no job, as an automation runs it, it starts a
 `Journey Tests` job (strut's `job/start`) that runs it, and answers
 `{ job, runId }`.
