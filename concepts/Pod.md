@@ -121,7 +121,9 @@ workspace has none. Each file is the stock tool's own format:
 `.pod/` can hold anything these use: a stub's config, seed data, an env
 file. A bake keeps `/workspaces` and what `.pod/` does, nothing else: a
 tool installed by hand elsewhere (`npm i -g yarn`, `apt-get install`) goes
-in `setup.sh` or the `Dockerfile`.
+in `setup.sh` or the `Dockerfile`. So does the runtime version the
+repositories declare: an image baked without it runs the base image's
+own, not what their CI runs.
 
 ## Rules of thumb
 

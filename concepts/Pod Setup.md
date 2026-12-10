@@ -86,6 +86,10 @@ connection you wire is an arrow on the workspace's page.
   Whatever you did by hand that isn't in `.pod/` (a global tool such as
   `yarn`, a system package, a database seeded, a variable set) won't be
   in the image: `setup.sh` or the `Dockerfile` installs it.
+- The pod runs the runtime versions its repositories declare (`.nvmrc`,
+  `.node-version`, `.tool-versions`, `engines`, `.python-version`, or
+  the one their CI pins), not the base image's own, so their tests run
+  as they do in their CI. `setup.sh` or the `Dockerfile` installs them.
 - `setup.sh` runs in two places, and must work in both. In a bake, the
   git-ignored folders (`node_modules`, a build's output) aren't there:
   setup makes them. In a pod from an image, they may be mount points
