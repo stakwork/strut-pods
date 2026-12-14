@@ -67,7 +67,7 @@ trial, nor where the box keeps no such workspace. On a strut without
 files on a node, neither step does anything here, and a repository's own
 `.pod/` works as before.
 
-**A workspace's journeys** (`concepts/Workspace Journeys.md`, under
+**A workspace's journeys** (`concepts/Workspace User Journeys.md`, under
 strut's `Journey Tests`) are in its `.pod/journeys/`: a YAML file a
 journey, read by strut as a web journey (its docs/apps.md, "Web
 journeys"), `personas.yaml`, `fixtures/`, and `links.json`, the port of

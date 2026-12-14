@@ -1,5 +1,5 @@
 ---
-name: Workspace Journeys
+name: Workspace User Journeys
 description: "A workspace's user journeys, the tests of the app its pod runs: running them on a fresh pod when a person asks (\"run the stadeum tests\") or in a job's own pod, handing over the workspace's claims, each failure's choice between fixing the app and updating the test, writing a good one, and keeping them safe."
 parents:
   - Journey Tests
