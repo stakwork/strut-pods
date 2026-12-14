@@ -20,7 +20,7 @@ type Ask = z.infer<typeof Ask>;
 const brief = (a: Ask) => {
   const input = JSON.stringify({ workspace: a.workspace, ...(a.journeys?.length ? { journeys: a.journeys } : {}), mode: a.mode });
   return (
-    `Run the journeys of the workspace ${a.workspace} on a fresh pod, as the Workspace Journeys page (under Journey Tests) says: ` +
+    `Run the journeys of the workspace ${a.workspace} on a fresh pod, as the Workspace User Journeys page (under Journey Tests) says: ` +
     `meta/run-workflow { name: "stadeum/pods/journeys", input: ${input} }. ` +
     `Hand over the workspace's claims ({ kind: "claims", node: "Workspace/${a.workspace}" }), and say the count, the cost and each failure with its recording, its two choices (fix the app, update the test) and the one you would pick; a failure at step 0 (setup) is the setup's. ` +
     "An automation started this: nobody is waiting in a chat."

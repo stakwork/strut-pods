@@ -1,5 +1,5 @@
 /**
- * A workspace's JOURNEYS (the `Workspace Journeys` page; strut's
+ * A workspace's JOURNEYS (the `Workspace User Journeys` page; strut's
  * docs/apps.md "Web journeys"): `/workspaces/.pod/journeys/`, beside the
  * stack. One YAML file a journey (`<name>.yaml`, a one-line `claim` and the
  * steps a person takes), `personas.yaml`, `fixtures/`, and `links.json`,
@@ -193,7 +193,7 @@ export const minutesSince = (t: number) => Math.round((Date.now() - t) / 6_000) 
 export async function play(c: Ctx, h: Held, o: { journeys?: string[]; mode: Mode; record?: boolean }, since = Date.now()): Promise<Played> {
   const journeys = journeysOf(c);
   const files = (await readFolder(c, h.pod, JOURNEYS_DIR)) ?? {};
-  if (!Object.keys(files).some(isJourney)) throw new Error(`${h.workspace} has no journeys in ${WHERE}: the Workspace Journeys page says how to write one`);
+  if (!Object.keys(files).some(isJourney)) throw new Error(`${h.workspace} has no journeys in ${WHERE}: the Workspace User Journeys page says how to write one`);
   const ports = portsOf(files);
   if (ports instanceof Error) throw ports;
   const played = await journeys.web({

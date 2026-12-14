@@ -75,7 +75,7 @@ connection you wire is an arrow on the workspace's page.
   every bake. What it leaves behind is baked: make it safe to run twice,
   and leave the app as a person would find it.
 - Write the first journeys while you click through, in
-  `.pod/journeys/` (`Workspace Journeys` says how): a few, not a suite.
+  `.pod/journeys/` (`Workspace User Journeys` says how): a few, not a suite.
   The test user signs in, and the pages a person would use open with
   their main text. `links.json` names each link's port. Play them with
   `journeys` until they pass. A workspace where nothing runs in a browser

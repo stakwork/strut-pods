@@ -1254,9 +1254,9 @@ describe("stadeum/pods on strut", { timeout: 300_000 }, () => {
   /** The pod the latest command `cmd` ran in. */
   const podOf = (cmd: string) => service.execs.findLast((e) => e.cmd === cmd)?.pod;
 
-  it("the Workspace Journeys page is the package's, under Journey Tests where strut has that page", async () => {
-    const page = await concept("Workspace Journeys");
-    assert.ok(page, "the package's Workspace Journeys page");
+  it("the Workspace User Journeys page is the package's, under Journey Tests where strut has that page", async () => {
+    const page = await concept("Workspace User Journeys");
+    assert.ok(page, "the package's Workspace User Journeys page");
     assert.match(String(page.properties["docs"]), /stadeum\/pods\/journeys/);
     assert.deepEqual(await parentsOf(page.ref_id), (await concept("Journey Tests")) ? ["Journey Tests"] : []);
   });
@@ -1347,7 +1347,7 @@ describe("stadeum/pods on strut", { timeout: 300_000 }, () => {
     assert.deepEqual(run.output, { job: "job-journeys-1", runId: "run-journeys-1", note: "Job job-journeys-1 runs shop's journeys on a fresh pod, and records them as shop's claims." });
     assert.equal(started.length, 1);
     assert.deepEqual([started[0].actor, started[0].job, started[0].config.kind, started[0].config.title], ["ada", undefined, "Journey Tests", "shop journeys"]);
-    assert.match(started[0].config.prompt, /as the Workspace Journeys page \(under Journey Tests\) says: meta\/run-workflow \{ name: "stadeum\/pods\/journeys", input: \{"workspace":"shop","journeys":\["see-shop"\],"mode":"free"\} \}/);
+    assert.match(started[0].config.prompt, /as the Workspace User Journeys page \(under Journey Tests\) says: meta\/run-workflow \{ name: "stadeum\/pods\/journeys", input: \{"workspace":"shop","journeys":\["see-shop"\],"mode":"free"\} \}/);
     assert.equal(service.claims.length, claims, "no pod claimed");
   });
 
