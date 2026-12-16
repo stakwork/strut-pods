@@ -752,7 +752,7 @@ export async function readFolder(ctx: Ctx, p: string, dir: string): Promise<Reco
   return files;
 }
 
-/** The workspace's journeys' folder in `.pod/` (the `Workspace User Journeys`
+/** The workspace's journeys' folder in `.pod/` (the `Workspace Journeys`
  *  page): kept with the stack, but saved on its own (`journeys { save:
  *  true }`), never by a bake. */
 export const JOURNEYS = "journeys";

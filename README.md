@@ -5,7 +5,7 @@ and a link to see it.
 
 | Tool | Does |
 | --- | --- |
-| `claim { workspace }` | The job's pod: launched on the first call, the same pod on later ones. The workspace's repositories, when the box keeps it, cloned into a bare pod or fetched in one from an image (which loses its checkouts of repositories the workspace no longer has), and in a bare pod its `.pod/` from strut at `/workspaces/.pod`. On a box with a model gateway, a model key of the pod's own (below) |
+| `claim { workspace, backend? }` | The job's pod: launched on the first call, the same pod on later ones. `backend` names the pods service's backend for a workspace that needs one, such as `firecracker` for an Android device; once the workspace has an image there, its pods start there without it. The workspace's repositories, when the box keeps it, cloned into a bare pod or fetched in one from an image (which loses its checkouts of repositories the workspace no longer has), and in a bare pod its `.pod/` from strut at `/workspaces/.pod`. On a box with a model gateway, a model key of the pod's own (below) |
 | `bash { command, cwd?, timeout? }` | A command in the pod, with the result strut's own `bash` gives |
 | `edit { command, path, ... }` | Strut's editor (`view`, `create`, `str_replace`, `insert`) on the pod's files |
 | `git { args, repo?, pr? }` | `git <args>` in the pod, with the person's token for the remote's host for that one command. With `pr`, a push opens a pull request |
@@ -67,7 +67,7 @@ trial, nor where the box keeps no such workspace. On a strut without
 files on a node, neither step does anything here, and a repository's own
 `.pod/` works as before.
 
-**A workspace's journeys** (`concepts/Workspace User Journeys.md`, under
+**A workspace's journeys** (`concepts/Workspace Journeys.md`, under
 strut's `Journey Tests`) are in its `.pod/journeys/`: a YAML file a
 journey, read by strut as a web journey (its docs/apps.md, "Web
 journeys"), `personas.yaml`, `fixtures/`, and `links.json`, the port of

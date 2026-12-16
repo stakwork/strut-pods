@@ -11,7 +11,7 @@ export default defineStep({
     "Answers { passed, failed, flaky, cost, podMinutes, results: [{ journey, claim, pass, flaky?, failed?: { step, verb, expected, seen }, choices, walkthrough }] }: `walkthrough` is the recording, `/jobs/<job>/files/<path>`, to hand over by its path. " +
     "`save: true` plays nothing: it saves the pod's journeys/ to strut, without a bake, so every pod of the workspace starts with them; refused when anything else in .pod/ changed (bake that), or a file doesn't read. " +
     "A Code Change job never saves: its journey edits go in its pull request's description and are saved once it merges. " +
-    "`check: true` answers as a claim's check, { supports, content, locator }: the job's claim that its journeys pass, the first failure's recording its locator. Claim the pod first; the Workspace User Journeys page says how to write one.",
+    "`check: true` answers as a claim's check, { supports, content, locator }: the job's claim that its journeys pass, the first failure's recording its locator. Claim the pod first; the Workspace Journeys page says how to write one.",
   input: z
     .object({
       journeys: z.array(z.string()).optional().describe("Only these journeys, by file name; all of them when left out"),

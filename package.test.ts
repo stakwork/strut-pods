@@ -169,8 +169,8 @@ interface Pods {
   images: Map<string, { image: number; from: string }>;
   /** Each workspace's bakes, oldest first: a test moves one on by setting its state. */
   bakes: Map<string, Bake[]>;
-  /** Every claim it was sent, in order. */
-  claims: Array<{ workspace: string; job: string }>;
+  /** Every claim it was sent, in order, with its backend when it named one. */
+  claims: Array<{ workspace: string; job: string; backend?: string }>;
   /** Each workspace whose images it was asked to delete, in order. */
   deleted: string[];
   /** Each pod's variables, as podd's `PUT /env` keeps them in memory. */
@@ -193,11 +193,11 @@ interface Bake {
 }
 
 async function pods(dir: string, cainfo: string): Promise<Pods> {
-  const byJob = new Map<string, { pod: string; workspace: string; image: number | null }>();
+  const byJob = new Map<string, { pod: string; workspace: string; image: number | null; backend: string }>();
   const execs: Exec[] = [];
   const images = new Map<string, { image: number; from: string }>();
   const bakes = new Map<string, Bake[]>();
-  const claims: Array<{ workspace: string; job: string }> = [];
+  const claims: Array<{ workspace: string; job: string; backend?: string }> = [];
   const deleted: string[] = [];
   const env = new Map<string, Record<string, string>>();
   const envStatus = { status: 200 };
@@ -220,12 +220,12 @@ async function pods(dir: string, cainfo: string): Promise<Pods> {
     const url = new URL(req.url ?? "/", "http://x");
     const path = url.pathname;
     if (req.method === "POST" && path === "/pods") {
-      const { workspace, job } = await body(req);
-      claims.push({ workspace, job });
+      const { workspace, job, backend } = await body(req);
+      claims.push({ workspace, job, ...(backend ? { backend } : {}) });
       let p = byJob.get(job);
       if (!p) {
         const image = images.get(workspace);
-        p = { pod: `pod-${++n}`, workspace, image: image?.image ?? null };
+        p = { pod: `pod-${++n}`, workspace, image: image?.image ?? null, backend: backend ?? "lambda" };
         await mkdir(workspaces(p.pod), { recursive: true });
         if (image) await cp(image.from, workspaces(p.pod), { recursive: true });
         byJob.set(job, p);
@@ -716,6 +716,18 @@ describe("stadeum/pods on strut", { timeout: 300_000 }, () => {
     assert.equal(out.repositories, undefined);
     assert.match(out.note, TODAY);
     assert.deepEqual(execsOf(out.pod), []);
+  });
+
+  it("a claim names the service's backend only when asked to, and says which the pod runs on", async () => {
+    const plain = await claim("hive", "ada", "job-backend-default");
+    assert.deepEqual(service.claims.at(-1), { workspace: "hive", job: "job-backend-default" });
+    assert.equal(plain.backend, "lambda");
+    const run = await step("stadeum/pods/claim", { workspace: "droid", backend: "firecracker" }, "ada", "job-backend-vm");
+    assert.equal(run.status, "success", JSON.stringify(run.error));
+    assert.deepEqual(service.claims.at(-1), { workspace: "droid", job: "job-backend-vm", backend: "firecracker" });
+    assert.equal(run.out.backend, "firecracker");
+    const bad = await step("stadeum/pods/claim", { workspace: "droid", backend: "Firecracker!" }, "ada", "job-backend-bad");
+    assert.equal(bad.status, "error");
   });
 
   it("claims as today a workspace stadeum/code doesn't know", async () => {
@@ -1254,9 +1266,9 @@ describe("stadeum/pods on strut", { timeout: 300_000 }, () => {
   /** The pod the latest command `cmd` ran in. */
   const podOf = (cmd: string) => service.execs.findLast((e) => e.cmd === cmd)?.pod;
 
-  it("the Workspace User Journeys page is the package's, under Journey Tests where strut has that page", async () => {
-    const page = await concept("Workspace User Journeys");
-    assert.ok(page, "the package's Workspace User Journeys page");
+  it("the Workspace Journeys page is the package's, under Journey Tests where strut has that page", async () => {
+    const page = await concept("Workspace Journeys");
+    assert.ok(page, "the package's Workspace Journeys page");
     assert.match(String(page.properties["docs"]), /stadeum\/pods\/journeys/);
     assert.deepEqual(await parentsOf(page.ref_id), (await concept("Journey Tests")) ? ["Journey Tests"] : []);
   });
@@ -1347,7 +1359,7 @@ describe("stadeum/pods on strut", { timeout: 300_000 }, () => {
     assert.deepEqual(run.output, { job: "job-journeys-1", runId: "run-journeys-1", note: "Job job-journeys-1 runs shop's journeys on a fresh pod, and records them as shop's claims." });
     assert.equal(started.length, 1);
     assert.deepEqual([started[0].actor, started[0].job, started[0].config.kind, started[0].config.title], ["ada", undefined, "Journey Tests", "shop journeys"]);
-    assert.match(started[0].config.prompt, /as the Workspace User Journeys page \(under Journey Tests\) says: meta\/run-workflow \{ name: "stadeum\/pods\/journeys", input: \{"workspace":"shop","journeys":\["see-shop"\],"mode":"free"\} \}/);
+    assert.match(started[0].config.prompt, /as the Workspace Journeys page \(under Journey Tests\) says: meta\/run-workflow \{ name: "stadeum\/pods\/journeys", input: \{"workspace":"shop","journeys":\["see-shop"\],"mode":"free"\} \}/);
     assert.equal(service.claims.length, claims, "no pod claimed");
   });
 

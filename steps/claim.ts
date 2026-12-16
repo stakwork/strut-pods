@@ -6,6 +6,8 @@ interface PodView {
   workspace: string;
   image: number | null;
   state: string;
+  /** Absent from a service from before several backends. */
+  backend?: string;
 }
 
 /** Seconds one repository's clone or fetch may take. */
@@ -139,18 +141,29 @@ export default defineStep({
     "where the image's checkouts of repositories the workspace no longer has are removed, and its .pod/journeys/ is replaced by the workspace's newest saved journeys. " +
     "On a box with a model gateway, the pod gets a model key of its own, billed to the person (`models`); claim at the start of each turn that works in the pod, so it never runs out. " +
     "Then work IN the pod with the pod tools (bash, edit, git, url), never with your own bash or editor, which act on strut's disk. " +
-    "A workspace is a short lowercase name, as the box keeps it (\"hive\"). Read the Pod page for the loop.",
+    "A workspace is a short lowercase name, as the box keeps it (\"hive\"). " +
+    "A workspace that needs a kernel of its own, such as one that runs an Android device, names the `backend` at its first claim; its pods stay there once it has an image. " +
+    "Read the Pod page for the loop.",
   input: z.object({
     workspace: z
       .string()
       .regex(WORKSPACE, "a workspace is lowercase letters, digits, '.', '_' and '-'")
       .describe("The workspace, by its name: \"hive\""),
+    backend: z
+      .string()
+      .regex(/^[a-z0-9-]{1,32}$/, "a backend is lowercase letters, digits and '-'")
+      .optional()
+      .describe(
+        "The pods service's backend to run on, for a workspace that needs one: \"firecracker\", a VM with a kernel of its own, for an Android device. " +
+          "Leave it out after the first claim: a workspace's pods run where its newest image is",
+      ),
   }),
   output: z.object({
     pod: z.string(),
     workspace: z.string(),
     image: z.number().nullable().describe("The workspace image it started from, or null for the bare base image"),
     state: z.string(),
+    backend: z.string().optional().describe("The pods service's backend it runs on"),
     ready: z.boolean().describe("Whether its stack is up and `pod check` passes"),
     problems: z.array(z.string()).optional(),
     repositories: z
@@ -188,7 +201,7 @@ export default defineStep({
     // its repositories and its page.
     const own = trialWorkspace(c);
     const space = await workspaceOf(c, cfg.workspace);
-    const r = await call(c, "POST", "/pods", { workspace: own ?? cfg.workspace, job: c.job }, 120_000);
+    const r = await call(c, "POST", "/pods", { workspace: own ?? cfg.workspace, job: c.job, ...(cfg.backend ? { backend: cfg.backend } : {}) }, 120_000);
     if (!r.ok) throw problem("claiming a pod", r);
     const p = r.body as PodView;
     let h = mine;
@@ -252,6 +265,7 @@ export default defineStep({
       workspace: cfg.workspace,
       image: p.image,
       state: p.state,
+      ...(p.backend ? { backend: p.backend } : {}),
       ready: isReady,
       ...(body.problems?.length ? { problems: body.problems } : {}),
       ...(brought.length ? { repositories: brought } : {}),

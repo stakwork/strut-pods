@@ -28,6 +28,12 @@ the pod.
    repositories: clone them with `git` (`clone <url>`, into
    `/workspaces`), and set it up the same way. Claim again at the start
    of each turn that works in the pod: it renews the pod's model key.
+
+   A workspace that needs a kernel of its own, such as one that runs an
+   Android device (redroid needs binder), names `backend: "firecracker"`
+   at its first claim: the pod is a VM of its own. Its bake makes the
+   image there, and its later pods start there with no `backend`. A
+   service without one says which backends it has.
 2. **Work.** Change the code or `.pod/`, then `pod up` or
    `pod restart <name>`, and `pod status`. `pod up` starts afresh an app
    whose definition in `pm2.config.js` changed, so it needs no
@@ -40,7 +46,7 @@ the pod.
    the person's job card (below). Log in as the test user and open
    the pages that matter. A page that answers isn't proof that it works.
 4. **Run the journeys** when the workspace has them
-   (`/workspaces/.pod/journeys/`, the `Workspace User Journeys` page): play
+   (`/workspaces/.pod/journeys/`, the `Workspace Journeys` page): play
    them with `journeys` once the change works. For a new feature a person
    would click through, write a journey and play it until it passes. A
    failure warns, never blocks the push: fix what the change broke, or
@@ -113,7 +119,7 @@ workspace has none. Each file is the stock tool's own format:
 - `check.sh` (optional): exits 0 when the app works.
 - `Dockerfile` (optional): system packages, `FROM ghcr.io/stakwork/pods-base`.
   Try a package by hand in the pod first (you're root), then move it here.
-- `journeys/` (optional): the workspace's journeys (`Workspace User
+- `journeys/` (optional): the workspace's journeys (`Workspace
   Journeys`). Strut saves them on their own, with `journeys { save: true
   }`, never with a bake: a bake keeps the saved ones, and a pod from an
   image starts with the newest saved ones.
