@@ -92,6 +92,10 @@ each link the job names, in their own browser, signed out.
   a tab. The pods service lets the person's box frame the pod's pages; a
   page from outside the pod that refuses frames, such as a Google or
   GitHub sign-in, opens only in the tab.
+- **The main app's root is what the person came to see.** A page of
+  links that each open a new tab, such as a viewer's list of devices with
+  a player for each, sends them out of the frame. Make the root open the
+  thing itself, such as the device's stream.
 - **A dev key, never a secret.** An app that wants a key of its own gets
   a made-up one in `.pod/`, like the test user's password: it opens
   nothing outside the pod. A real secret never goes in a link: the job
