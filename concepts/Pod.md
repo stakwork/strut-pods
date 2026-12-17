@@ -34,6 +34,11 @@ the pod.
    at its first claim: the pod is a VM of its own. Its bake makes the
    image there, and its later pods start there with no `backend`. A
    service without one says which backends it has.
+   Once an Android device there has booted, turn its app freezer off
+   (`adb shell settings put global cached_apps_freezer disabled`).
+   Otherwise Android 12 restarts about ten minutes in, when it first
+   freezes an app in the background: the VM's kernel answers in a way
+   it doesn't know, and the app and the viewer's stream die with it.
 2. **Work.** Change the code or `.pod/`, then `pod up` or
    `pod restart <name>`, and `pod status`. `pod up` starts afresh an app
    whose definition in `pm2.config.js` changed, so it needs no
